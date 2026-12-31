@@ -1602,17 +1602,18 @@ function Set-TaskbarChromeFirst {
         return
     }
 
-    # Cerrar Explorer por completo (la barra de tareas se reconstruye al iniciarlo).
-    for ($pasada = 0; $pasada -lt 3; $pasada++) {
-        $procesosExplorer = @(Get-Process -Name 'explorer' -ErrorAction SilentlyContinue)
-        if ($procesosExplorer.Count -eq 0) { break }
-        foreach ($proceso in $procesosExplorer) {
-            try { Stop-Process -Id $proceso.Id -Force -ErrorAction Stop } catch { }
-        }
-        for ($i = 0; $i -lt 10; $i++) {
-            if (-not (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue)) { break }
-            Start-Sleep -Milliseconds 400
-        }
+    # Cerrar Explorer por completo usando taskkill (evita que Winlogon lo reinicie automáticamente
+    # como ocurre con Stop-Process -Force en Windows 11).
+    $errorActionAnteriorExp = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & (Join-Path $env:WINDIR 'System32\taskkill.exe') /f /im explorer.exe 2>$null | Out-Null
+    } finally {
+        $ErrorActionPreference = $errorActionAnteriorExp
+    }
+    for ($i = 0; $i -lt 15; $i++) {
+        if (-not (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 300
     }
 
     if (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue) {
@@ -1946,7 +1947,7 @@ function Remove-AppsNoDeseadas {
     } elseif ($rutasCopilot.Count -gt 0) {
         Write-Log '  No se encontró el desinstalador de Copilot; se eliminarán sus archivos directamente.' 'AVISO'
     }
-    foreach ($nombre in @('Copilot', 'mscopilot', 'copilotapp', 'CopilotUpdate')) {
+    foreach ($nombre in @('Copilot', 'mscopilot', 'copilotapp', 'copilotapp_proxy', 'mscopilot_proxy', 'CopilotUpdate')) {
         Get-Process -Name $nombre -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
     foreach ($carpeta in $rutasCopilot) {
@@ -1983,7 +1984,20 @@ function Remove-AppsNoDeseadas {
         }
     }
 
-    # Eliminar accesos directos huérfanos de Copilot en Menú Inicio, barra de tareas y Escritorio.
+    # Eliminar claves App Paths y accesos directos huérfanos de Copilot en Menú Inicio, barra de tareas y Escritorio.
+    foreach ($claveAppPath in @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\copilotapp_proxy.exe',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\copilotapp_proxy.exe',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\copilotapp_proxy.exe'
+    )) {
+        if (Test-Path -LiteralPath $claveAppPath) {
+            try {
+                Remove-Item -LiteralPath $claveAppPath -Recurse -Force -ErrorAction Stop
+                Write-Log "  Clave App Paths de Copilot eliminada: $claveAppPath" 'OK'
+            } catch { }
+        }
+    }
+
     $carpetasAccesosCopilot = @(
         (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Windows\Start Menu\Programs'),
         (Join-Path -Path $env:ProgramData -ChildPath 'Microsoft\Windows\Start Menu\Programs'),
@@ -1992,20 +2006,33 @@ function Remove-AppsNoDeseadas {
         (Join-Path -Path $env:USERPROFILE -ChildPath 'Desktop'),
         (Join-Path -Path $env:PUBLIC -ChildPath 'Desktop')
     )
+    $wshCopilot = $null
+    try { $wshCopilot = New-Object -ComObject WScript.Shell } catch { }
     $seBorroAccesoCopilot = $false
     foreach ($dirAcceso in $carpetasAccesosCopilot) {
         if (-not (Test-Path -LiteralPath $dirAcceso)) { continue }
-        foreach ($lnk in @(Get-ChildItem -LiteralPath $dirAcceso -Recurse -Filter '*Copilot*.lnk' -File -Force -ErrorAction SilentlyContinue)) {
-            try {
-                Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
-                $seBorroAccesoCopilot = $true
-                Write-Log "  Acceso directo residual de Copilot eliminado: $($lnk.FullName)" 'OK'
-            } catch { }
+        foreach ($lnk in @(Get-ChildItem -LiteralPath $dirAcceso -Recurse -Filter '*.lnk' -File -Force -ErrorAction SilentlyContinue)) {
+            $esCopilot = ($lnk.Name -like '*Copilot*')
+            if (-not $esCopilot -and $wshCopilot) {
+                try {
+                    $destinoLnk = [string]$wshCopilot.CreateShortcut($lnk.FullName).TargetPath
+                    if ($destinoLnk -match 'Microsoft\\Copilot\\|copilotapp_proxy\.exe|mscopilot_proxy\.exe') {
+                        $esCopilot = $true
+                    }
+                } catch { }
+            }
+            if ($esCopilot) {
+                try {
+                    Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
+                    $seBorroAccesoCopilot = $true
+                    Write-Log "  Acceso directo residual de Copilot eliminado: $($lnk.FullName)" 'OK'
+                } catch { }
+            }
         }
     }
     if ($seBorroAccesoCopilot) {
-        Stop-Process -Name 'StartMenuExperienceHost' -Force -ErrorAction SilentlyContinue
-        Write-Log '  Caché del Menú Inicio refrescada tras eliminar accesos directos de Copilot.' 'INFO'
+        Stop-Process -Name 'StartMenuExperienceHost', 'SearchHost' -Force -ErrorAction SilentlyContinue
+        Write-Log '  Caché del Menú Inicio y Búsqueda refrescada tras eliminar accesos directos de Copilot.' 'INFO'
     }
 
     # 5) Borrar datos residuales de las apps en todos los perfiles locales.
