@@ -3717,11 +3717,11 @@ function Set-RegionYFormatoFechaHora {
     $culturaDeseada = 'es-NI'
     $rutaIntl = 'HKCU:\Control Panel\International'
     $ajustesIntl = [ordered]@{
-        'sShortDate'  = 'dd/MM/yyyy'
-        'sShortTime'  = 'hh:mm tt'
-        'sTimeFormat' = 'hh:mm:ss tt'
-        'iTime'       = '0'
-        'iTLZero'     = '1'
+        'sShortDate'  = @{ Id = 0x001F; Valor = 'dd/MM/yyyy' }
+        'sShortTime'  = @{ Id = 0x0079; Valor = 'hh:mm tt' }
+        'sTimeFormat' = @{ Id = 0x1003; Valor = 'hh:mm:ss tt' }
+        'iTime'       = @{ Id = 0x0023; Valor = '0' }
+        'iTLZero'     = @{ Id = 0x0000; Valor = '1' }
     }
 
     try {
@@ -3731,6 +3731,8 @@ function Set-RegionYFormatoFechaHora {
                 Write-Log "  [DryRun] Se cambiaría el formato regional de '$culturaActual' a '$culturaDeseada' (Español (Nicaragua))." 'ACCION'
             } else {
                 Set-Culture -CultureInfo $culturaDeseada
+                # Esperar un momento para que Windows no sobrescriba después los formatos personalizados.
+                Start-Sleep -Seconds 2
                 Write-Log "  Formato regional cambiado a $culturaDeseada (Español (Nicaragua))." 'OK'
             }
         } else {
@@ -3740,43 +3742,56 @@ function Set-RegionYFormatoFechaHora {
         Write-Log "  No se pudo establecer la cultura $culturaDeseada`: $($_.Exception.Message)" 'AVISO'
     }
 
+    if (-not $script:EsDryRun -and -not ('PrepaIntlNotify' -as [type])) {
+        try {
+            $codigoCs = 'using System; using System.Runtime.InteropServices; public static class PrepaIntlNotify { [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetLocaleInfo(uint Locale, uint LCType, string lpLCData); [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult); }'
+            Add-Type -TypeDefinition $codigoCs -ErrorAction Stop
+        } catch {
+            Write-Log "  No se pudo cargar la API Win32 de configuración regional: $($_.Exception.Message)" 'AVISO'
+        }
+    }
+
     $huboCambio = $false
     foreach ($nombre in $ajustesIntl.Keys) {
-        $valorDeseado = $ajustesIntl[$nombre]
+        $valorDeseado = $ajustesIntl[$nombre].Valor
+        $lcType = [uint32]$ajustesIntl[$nombre].Id
         $valorActual = Get-ValorRegistro -Ruta $rutaIntl -Nombre $nombre
         if ($null -ne $valorActual -and ([string]$valorActual -eq $valorDeseado)) {
             Write-Log "  Ya aplicado: $nombre = '$valorDeseado'." 'OK'
             continue
         }
         if ($script:EsDryRun) {
-            Write-Log "  [DryRun] Se pondría $nombre = '$valorDeseado' en $rutaIntl." 'ACCION'
+            Write-Log "  [DryRun] Se aplicaría $nombre = '$valorDeseado' mediante SetLocaleInfo y registro ($rutaIntl)." 'ACCION'
             continue
         }
         try {
+            $aplicadoWin32 = $false
+            if ($lcType -ne 0 -and ('PrepaIntlNotify' -as [type])) {
+                $aplicadoWin32 = [PrepaIntlNotify]::SetLocaleInfo(0x0400, $lcType, $valorDeseado)
+            }
             if (-not (Test-Path -LiteralPath $rutaIntl)) { New-Item -Path $rutaIntl -Force | Out-Null }
             New-ItemProperty -Path $rutaIntl -Name $nombre -Value $valorDeseado -PropertyType String -Force | Out-Null
-            Write-Log "  Configurado: $nombre = '$valorDeseado'." 'OK'
+            if ($aplicadoWin32) {
+                Write-Log "  Configurado (Win32 + registro): $nombre = '$valorDeseado'." 'OK'
+            } else {
+                Write-Log "  Configurado (registro): $nombre = '$valorDeseado'." 'OK'
+            }
             $huboCambio = $true
         } catch {
             Write-Log "  No se pudo configurar $nombre en $rutaIntl`: $($_.Exception.Message)" 'AVISO'
         }
     }
 
-    if ($huboCambio -and -not $script:EsDryRun) {
+    if ($huboCambio -and -not $script:EsDryRun -and ('PrepaIntlNotify' -as [type])) {
         try {
-            if (-not ('PrepaIntlNotify' -as [type])) {
-                $codigoCs = 'using System; using System.Runtime.InteropServices; public static class PrepaIntlNotify { [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult); }'
-                Add-Type -TypeDefinition $codigoCs -ErrorAction Stop
-            }
             $resultadoMsg = [UIntPtr]::Zero
             [void][PrepaIntlNotify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'intl', 2, 5000, [ref]$resultadoMsg)
-            Write-Log '  Notificación de cambio regional enviada a Windows.' 'OK'
+            Write-Log '  Notificación de cambio regional enviada a Windows (WM_SETTINGCHANGE).' 'OK'
         } catch {
             Write-Log "  Los cambios de fecha y hora se aplicarán al reiniciar sesión o Explorer: $($_.Exception.Message)" 'INFO'
         }
     }
 }
-
 function Update-WingetPackages {
     Write-Log 'Tarea: actualizar todos los paquetes instalados mediante winget (aceptando todos los acuerdos).'
 
