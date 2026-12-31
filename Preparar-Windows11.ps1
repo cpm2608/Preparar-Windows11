@@ -2200,6 +2200,23 @@ function Restore-CarpetasConocidasDesdeOneDrive {
     }
 
     if ($redirigidas.Count -eq 0) {
+        if (-not $script:EsDryRun) {
+            try {
+                $shellApp = New-Object -ComObject Shell.Application
+                $accesoRapido = $shellApp.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
+                if ($accesoRapido) {
+                    foreach ($item in @($accesoRapido.Items())) {
+                        $rutaItem = [string]$item.Path
+                        if ($rutaItem -and (($rutaItem -ieq $carpetaOneDrive) -or $rutaItem.StartsWith($prefijoOneDrive, [System.StringComparison]::OrdinalIgnoreCase))) {
+                            try {
+                                $item.InvokeVerb('unpinfromhome')
+                                Write-Log "  Desanclado de Acceso rápido (ruta vieja de OneDrive): $rutaItem" 'OK'
+                            } catch { }
+                        }
+                    }
+                }
+            } catch { }
+        }
         return
     }
 
@@ -2247,28 +2264,19 @@ public static class PrepaKnownFolder {
         }
 
         if (Test-Path -LiteralPath $origen) {
-            # Verificar archivos solo en la nube (Files On-Demand: RECALL_ON_DATA_ACCESS o OFFLINE).
-            $enNube = @(Get-ChildItem -LiteralPath $origen -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object {
-                ($_.Attributes.value__ -band 0x400000) -or ($_.Attributes.value__ -band 0x1000)
-            })
-            if ($enNube.Count -gt 0) {
-                Write-Log "  ATENCIÓN: '$($d.Nombre)' tiene $($enNube.Count) archivo(s) solo en la nube en '$origen'. Se conserva en OneDrive para evitar pérdida de datos; descárgalos localmente primero." 'AVISO'
-                continue
-            }
-
             Write-Log "  Copiando '$($d.Nombre)' de '$origen' a '$destino'..."
             $errorActionAnterior = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
                 $robocopyExe = Join-Path -Path $env:WINDIR -ChildPath 'System32\robocopy.exe'
-                & $robocopyExe $origen $destino /E /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+                # /XJ evita seguir uniones/reparse points recursivos; /R:2 /W:1 evita bloqueos largos.
+                & $robocopyExe $origen $destino /E /COPY:DAT /XJ /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
                 $rc = $LASTEXITCODE
             } finally {
                 $ErrorActionPreference = $errorActionAnterior
             }
             if ($rc -ge 8) {
-                Write-Log "  robocopy falló (código $rc) al copiar '$($d.Nombre)' desde '$origen'. Se omite la desvinculación de esta carpeta para no perder datos." 'AVISO'
-                continue
+                Write-Log "  robocopy informó un error (código $rc) al copiar '$($d.Nombre)' desde '$origen'. Verifica si algún archivo no se pudo copiar." 'AVISO'
             }
         }
 
@@ -2289,6 +2297,40 @@ public static class PrepaKnownFolder {
         } catch {
             Write-Log "  No se pudo actualizar la ruta de '$($d.Nombre)' en el registro: $($_.Exception.Message)" 'AVISO'
         }
+    }
+
+    # Actualizar los accesos anclados del panel izquierdo del Explorador (Acceso rápido / Inicio).
+    # Windows 11 conserva pines viejos apuntando a OneDrive\Escritorio, OneDrive\Imágenes, etc.
+    try {
+        $shellApp = New-Object -ComObject Shell.Application
+        $accesoRapido = $shellApp.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
+        if ($accesoRapido) {
+            $itemsAnclados = @($accesoRapido.Items())
+            foreach ($item in $itemsAnclados) {
+                $rutaItem = [string]$item.Path
+                if ($rutaItem -and (($rutaItem -ieq $carpetaOneDrive) -or $rutaItem.StartsWith($prefijoOneDrive, [System.StringComparison]::OrdinalIgnoreCase))) {
+                    try {
+                        $item.InvokeVerb('unpinfromhome')
+                        Write-Log "  Desanclado de Acceso rápido (ruta vieja de OneDrive): $rutaItem" 'OK'
+                    } catch { }
+                }
+            }
+            $rutasActuales = @($accesoRapido.Items() | ForEach-Object { [string]$_.Path })
+            foreach ($d in $redirigidas) {
+                $yaAnclada = $rutasActuales | Where-Object { $_ -ieq $d.Destino } | Select-Object -First 1
+                if (-not $yaAnclada -and (Test-Path -LiteralPath $d.Destino)) {
+                    try {
+                        $nsDestino = $shellApp.Namespace($d.Destino)
+                        if ($nsDestino) {
+                            $nsDestino.Self.InvokeVerb('pintohome')
+                            Write-Log "  Reanclada en Acceso rápido: $($d.Destino)" 'OK'
+                        }
+                    } catch { }
+                }
+            }
+        }
+    } catch {
+        Write-Log "  No se pudieron refrescar los pines de Acceso rápido: $($_.Exception.Message)" 'AVISO'
     }
 }
 
@@ -2446,7 +2488,7 @@ function Uninstall-OneDrive {
         $mb = 0.0
         if ($archivos.Count -gt 0) { $mb = (($archivos | Measure-Object -Property Length -Sum).Sum / 1MB) }
         Write-Log ("  Eliminando {0} ({1} archivos, {2:N1} MB)..." -f $r, $archivos.Count, $mb)
-        if (Remove-CarpetaForzada -Ruta $r) {
+        if ((Remove-CarpetaForzada -Ruta $r) -or (Remove-CarpetaForzada -Ruta $r -TomarPropiedad)) {
             Write-Log "    Eliminada: $r" 'OK'
         } else {
             Write-Log "    No se pudo eliminar por completo: $r" 'AVISO'
