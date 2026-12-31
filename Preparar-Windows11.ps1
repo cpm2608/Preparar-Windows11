@@ -3390,6 +3390,50 @@ function Install-NanaZipFromStore {
     }
 }
 
+function Install-PhotosFromStore {
+    Write-Log 'Tarea: asegurar que Fotos de Microsoft esté instalado desde Microsoft Store.'
+
+    $instalado = $null
+    try {
+        $instalado = Get-AppxPackage -Name 'Microsoft.Windows.Photos' -ErrorAction SilentlyContinue | Select-Object -First 1
+    } catch { }
+    if ($instalado) {
+        Write-Log "  Fotos de Microsoft ya está instalado ($($instalado.PackageFullName))." 'OK'
+        return
+    }
+
+    $winget = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+    if (-not $winget) {
+        Write-Log '  No se encontró winget.exe; instala Fotos de Microsoft manualmente desde Microsoft Store (ID: 9WZDNCRFJBH4).' 'AVISO'
+        return
+    }
+
+    if ($script:EsDryRun) {
+        Write-Log '  [DryRun] Se instalaría Fotos de Microsoft desde Microsoft Store mediante: winget install --id 9WZDNCRFJBH4 --source msstore --silent --accept-package-agreements --accept-source-agreements' 'ACCION'
+        return
+    }
+
+    try {
+        Write-Log '  Ejecutando winget para instalar Fotos de Microsoft (ID: 9WZDNCRFJBH4)...'
+        $argumentos = @(
+            'install'
+            '--id', '9WZDNCRFJBH4'
+            '--source', 'msstore'
+            '--silent'
+            '--accept-package-agreements'
+            '--accept-source-agreements'
+        )
+        $proceso = Start-Process -FilePath $winget.Source -ArgumentList $argumentos -Wait -PassThru -NoNewWindow -ErrorAction Stop
+        if ($proceso.ExitCode -eq 0) {
+            Write-Log '  Fotos de Microsoft se instaló correctamente desde Microsoft Store.' 'OK'
+        } else {
+            Write-Log "  winget terminó con código $($proceso.ExitCode) al instalar Fotos de Microsoft." 'AVISO'
+        }
+    } catch {
+        Write-Log "  No se pudo instalar Fotos de Microsoft: $($_.Exception.Message)" 'AVISO'
+    }
+}
+
 function Update-IconosEscritorio {
     if ($script:EsDryRun) {
         Write-Log '  [DryRun] Se refrescarían (actualizarían) los iconos del escritorio y el Explorador de archivos.' 'ACCION'
@@ -4111,6 +4155,7 @@ Enable-DarkMode
 Enable-NetworkDiscovery
 Enable-ClipboardHistory
 Install-NanaZipFromStore
+Install-PhotosFromStore
 Install-NilesoftShellFromWeb
 Set-EscritorioYExplorador
 Disable-TelemetriaYSugerencias
