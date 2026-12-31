@@ -3438,6 +3438,211 @@ function Install-NilesoftShellFromWeb {
     }
 }
 
+function Get-NvidiaAppInfo {
+    $claves = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    foreach ($clave in $claves) {
+        $items = Get-ItemProperty -Path $clave -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -match '^NVIDIA App' }
+        foreach ($item in $items) {
+            return [pscustomobject]@{
+                DisplayName = [string]$item.DisplayName
+                Version     = [string]$item.DisplayVersion
+            }
+        }
+    }
+    return $null
+}
+
+function ConvertTo-NvidiaDriverVersion {
+    param([string]$WindowsDriverVersion)
+    if (-not $WindowsDriverVersion) { return $null }
+    $partes = $WindowsDriverVersion.Trim() -split '\.'
+    if ($partes.Count -lt 4) { return $null }
+    $digitos = $partes[2] + $partes[3].PadLeft(4, '0')
+    if ($digitos.Length -lt 5) { return $null }
+    $ult5 = $digitos.Substring($digitos.Length - 5)
+    return "$($ult5.Substring(0, 3)).$($ult5.Substring(3, 2))"
+}
+
+function Get-UltimaUrlNvidiaApp {
+    $urlPagina = 'https://www.nvidia.com/es-la/software/nvidia-app/'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $html = (Invoke-WebRequest -Uri $urlPagina -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop).Content
+        $coincidencias = [regex]::Matches($html, 'https://[^"''\s<>]*NVIDIA_app_v([0-9]+(?:\.[0-9]+)+)_x64\.exe')
+        if ($coincidencias.Count -gt 0) {
+            $mejor = $coincidencias |
+                Sort-Object { try { [version]$_.Groups[1].Value } catch { [version]'0.0' } } -Descending |
+                Select-Object -First 1
+            return [pscustomobject]@{
+                Version = [string]$mejor.Groups[1].Value
+                Url     = [string]$mejor.Value
+            }
+        }
+    } catch {
+        Write-Log "  No se pudo consultar $urlPagina para obtener la última versión de NVIDIA App: $($_.Exception.Message)" 'AVISO'
+    }
+    return $null
+}
+
+function Get-UltimoDriverNvidiaGtx1660Super {
+    # API oficial de NVIDIA: GeForce 16 Series (psid=107), GTX 1660 SUPER (pfid=910), Windows 11 64-bit (osID=135), DCH WHQL.
+    $api = 'https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=107&pfid=910&osID=135&languageCode=1033&beta=0&isWHQL=1&dltype=-1&dch=1&numberOfResults=1'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $respuesta = Invoke-RestMethod -Uri $api -TimeoutSec 20 -ErrorAction Stop
+        if ($respuesta -and $respuesta.IDS -and $respuesta.IDS.Count -gt 0) {
+            $info = $respuesta.IDS[0].downloadInfo
+            if ($info -and $info.DownloadURL -and $info.Version) {
+                return [pscustomobject]@{
+                    Version = [string]$info.Version
+                    Fecha   = [string]$info.ReleaseDateTime
+                    Url     = [string]$info.DownloadURL
+                }
+            }
+        }
+    } catch {
+        Write-Log "  No se pudo consultar la API oficial de controladores NVIDIA: $($_.Exception.Message)" 'AVISO'
+    }
+    return $null
+}
+
+function Install-NvidiaAppYDriver {
+    Write-Log 'Tarea: detectar GPU NVIDIA e instalar NVIDIA App y la última versión oficial del controlador (GTX 1660 SUPER).'
+
+    $gpusNvidia = @(
+        Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match 'NVIDIA' -or $_.AdapterCompatibility -match 'NVIDIA' }
+    )
+    if ($gpusNvidia.Count -eq 0) {
+        Write-Log '  No se detectó ninguna GPU NVIDIA en este equipo. Se omite la instalación de NVIDIA App y controladores.' 'INFO'
+        return
+    }
+
+    foreach ($gpu in $gpusNvidia) {
+        $verLegible = ConvertTo-NvidiaDriverVersion -WindowsDriverVersion $gpu.DriverVersion
+        Write-Log "  GPU NVIDIA detectada: $($gpu.Name) (controlador actual: $($gpu.DriverVersion)$(if ($verLegible) { " / ~$verLegible" }))." 'INFO'
+    }
+
+    $carpeta = Join-Path -Path $env:TEMP -ChildPath 'Preparar-Windows11-NVIDIA'
+
+    # 1) NVIDIA App
+    $appInstalada = Get-NvidiaAppInfo
+    $appRemota = Get-UltimaUrlNvidiaApp
+    if ($appRemota) {
+        Write-Log "  Última versión disponible de NVIDIA App: $($appRemota.Version)." 'INFO'
+    }
+
+    $instalarApp = $false
+    if ($appInstalada -and $appRemota) {
+        $vInst = $null; $vDisp = $null
+        try { if ($appInstalada.Version) { $vInst = [version]$appInstalada.Version } } catch { }
+        try { if ($appRemota.Version) { $vDisp = [version]$appRemota.Version } } catch { }
+        if ($vInst -and $vDisp -and ($vDisp -le $vInst)) {
+            Write-Log "  NVIDIA App ya está instalada en la última versión ($($appInstalada.Version))." 'OK'
+        } else {
+            $instalarApp = $true
+            Write-Log "  NVIDIA App instalada ($($appInstalada.Version)) es anterior a $($appRemota.Version); se actualizará." 'AVISO'
+        }
+    } elseif (-not $appInstalada -and $appRemota) {
+        $instalarApp = $true
+    } elseif (-not $appRemota) {
+        Write-Log '  No se pudo obtener la URL de descarga de NVIDIA App desde https://www.nvidia.com/es-la/software/nvidia-app/.' 'AVISO'
+    }
+
+    # 2) Último controlador oficial NVIDIA (GTX 1660 SUPER, Game Ready WHQL, DCH, Win11 64-bit)
+    $driverRemoto = Get-UltimoDriverNvidiaGtx1660Super
+    $instalarDriver = $false
+    if ($driverRemoto) {
+        Write-Log "  Último controlador oficial NVIDIA disponible: $($driverRemoto.Version) ($($driverRemoto.Fecha))." 'INFO'
+        $verActual = ConvertTo-NvidiaDriverVersion -WindowsDriverVersion $gpusNvidia[0].DriverVersion
+        $vDrvInst = $null; $vDrvDisp = $null
+        try { if ($verActual) { $vDrvInst = [version]$verActual } } catch { }
+        try { if ($driverRemoto.Version) { $vDrvDisp = [version]$driverRemoto.Version } } catch { }
+        if ($vDrvInst -and $vDrvDisp -and ($vDrvDisp -le $vDrvInst)) {
+            Write-Log "  El controlador NVIDIA ya está al día ($verActual)." 'OK'
+        } else {
+            $instalarDriver = $true
+        }
+    } else {
+        Write-Log '  No se pudo obtener la URL del último controlador oficial NVIDIA.' 'AVISO'
+    }
+
+    if (-not $instalarApp -and -not $instalarDriver) {
+        return
+    }
+
+    if ($script:EsDryRun) {
+        if ($instalarApp) {
+            Write-Log "  [DryRun] Se descargaría NVIDIA App desde $($appRemota.Url), se instalaría en modo silencioso (-s -noreboot) y se eliminaría el instalador." 'ACCION'
+        }
+        if ($instalarDriver) {
+            Write-Log "  [DryRun] Se descargaría el controlador NVIDIA $($driverRemoto.Version) desde $($driverRemoto.Url), se instalaría en modo silencioso (-s -noreboot) y se eliminaría el instalador." 'ACCION'
+        }
+        return
+    }
+
+    try {
+        if (Test-Path -LiteralPath $carpeta) {
+            Remove-Item -LiteralPath $carpeta -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        New-Item -Path $carpeta -ItemType Directory -Force | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+        if ($instalarApp) {
+            $exeApp = Join-Path -Path $carpeta -ChildPath 'NVIDIA_App_Setup.exe'
+            Write-Log "  Descargando NVIDIA App $($appRemota.Version)..."
+            $progresoAnterior = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Invoke-WebRequest -Uri $appRemota.Url -OutFile $exeApp -UseBasicParsing -TimeoutSec 600
+            } finally {
+                $ProgressPreference = $progresoAnterior
+            }
+            Write-Log '  Instalando NVIDIA App en modo silencioso...'
+            $procApp = Start-Process -FilePath $exeApp -ArgumentList @('-s', '-noreboot') -Wait -PassThru -ErrorAction Stop
+            Write-Log "  Instalador de NVIDIA App terminó con código $($procApp.ExitCode)." 'INFO'
+            Remove-Item -LiteralPath $exeApp -Force -ErrorAction SilentlyContinue
+        }
+
+        if ($instalarDriver) {
+            $exeDriver = Join-Path -Path $carpeta -ChildPath 'NVIDIA_Driver_Setup.exe'
+            Write-Log "  Descargando controlador NVIDIA $($driverRemoto.Version) (puede tardar varios minutos)..."
+            $progresoAnterior = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                Invoke-WebRequest -Uri $driverRemoto.Url -OutFile $exeDriver -UseBasicParsing -TimeoutSec 900
+            } finally {
+                $ProgressPreference = $progresoAnterior
+            }
+            $tamano = (Get-Item -LiteralPath $exeDriver).Length
+            if ($tamano -lt 50MB) {
+                throw "El instalador del controlador NVIDIA es demasiado pequeño ($tamano bytes)."
+            }
+            Write-Log ("  Controlador NVIDIA descargado: {0:N1} MB. Instalando en modo silencioso..." -f ($tamano / 1MB)) 'OK'
+            $procDrv = Start-Process -FilePath $exeDriver -ArgumentList @('-s', '-noreboot') -Wait -PassThru -ErrorAction Stop
+            if ($procDrv.ExitCode -eq 0 -or $procDrv.ExitCode -eq 1) {
+                Write-Log "  Controlador NVIDIA $($driverRemoto.Version) instalado correctamente (código $($procDrv.ExitCode))." 'OK'
+            } else {
+                Write-Log "  El instalador del controlador NVIDIA terminó con código $($procDrv.ExitCode)." 'AVISO'
+            }
+            Remove-Item -LiteralPath $exeDriver -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Write-Log "  Error al descargar o instalar software/controladores NVIDIA: $($_.Exception.Message)" 'ERROR'
+    } finally {
+        if (Test-Path -LiteralPath $carpeta) {
+            Remove-Item -LiteralPath $carpeta -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $carpeta)) {
+                Write-Log '  Archivos instaladores de NVIDIA eliminados.' 'OK'
+            }
+        }
+    }
+}
+
 function Update-WingetPackages {
     Write-Log 'Tarea: actualizar todos los paquetes instalados mediante winget (aceptando todos los acuerdos).'
 
@@ -3500,6 +3705,7 @@ if ($script:EsDryRun) {
 
 Disable-SmartAppControl
 Enable-WindowsUpdateOptions
+Install-NvidiaAppYDriver
 Install-AllWindowsUpdates
 Disable-OneDriveBackup
 Install-OfficeFromWeb
