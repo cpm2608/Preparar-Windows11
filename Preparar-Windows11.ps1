@@ -2325,6 +2325,8 @@ function Uninstall-OneDrive {
     $clavesRegistro = @(
         'HKCU:\Software\Microsoft\OneDrive',
         $claveDesinstalacion,
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe',
         'HKCU:\Software\Classes\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}',
         'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{018D5C66-4533-4307-9B53-224DE2ED1FE6}',
         'Registry::HKEY_CLASSES_ROOT\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}',
@@ -4104,6 +4106,12 @@ function Update-WingetPackages {
         Write-Log "  [DryRun] Se ejecutaría: winget $($argumentos -join ' ')" 'ACCION'
         return
     }
+
+    try {
+        # Bloquear Microsoft.OneDrive en winget para que "winget upgrade --all" nunca lo reinstale.
+        Start-Process -FilePath $winget.Source -ArgumentList @('pin', 'add', '--id', 'Microsoft.OneDrive', '--blocking', '--accept-source-agreements') -Wait -NoNewWindow -ErrorAction SilentlyContinue | Out-Null
+        Write-Log '  Microsoft.OneDrive bloqueado en winget (pin --blocking) para evitar reinstalación.' 'INFO'
+    } catch { }
 
     try {
         Write-Log "  Ejecutando: winget $($argumentos -join ' ') (puede tardar varios minutos)..."
