@@ -2317,6 +2317,57 @@ function Uninstall-OneDrive {
     }
 }
 
+function Remove-AccesosDirectosOneDrive {
+    Write-Log 'Tarea: eliminar los accesos directos residuales creados por OneDrive (p. ej. "Acceso directo a Documentos (OneDrive - Personal)").'
+
+    $carpetasARevisar = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($c in @(Get-CarpetasConocidas)) {
+        if ($c.Ruta -and (Test-Path -LiteralPath $c.Ruta)) {
+            [void]$carpetasARevisar.Add($c.Ruta)
+        }
+    }
+    foreach ($sub in @('Desktop', 'Documents', 'Pictures', 'Music', 'Videos', 'Escritorio', 'Documentos', 'Imágenes', 'Música', 'Vídeos')) {
+        $p = Join-Path -Path $env:USERPROFILE -ChildPath $sub
+        if (Test-Path -LiteralPath $p) {
+            [void]$carpetasARevisar.Add($p)
+        }
+    }
+
+    $patron = '(?i)^(Acceso directo a |Shortcut to ).*\(OneDrive.*\.lnk$'
+    $encontrados = @()
+    foreach ($carpeta in $carpetasARevisar) {
+        $items = Get-ChildItem -LiteralPath $carpeta -Filter '*.lnk' -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match $patron }
+        foreach ($item in $items) {
+            $encontrados += $item
+        }
+    }
+
+    if ($encontrados.Count -eq 0) {
+        Write-Log '  No se encontraron accesos directos residuales de OneDrive.' 'OK'
+        return
+    }
+
+    $eliminados = 0
+    foreach ($acceso in $encontrados) {
+        if ($script:EsDryRun) {
+            Write-Log "  [DryRun] Se eliminaría el acceso directo: $($acceso.FullName)" 'ACCION'
+            continue
+        }
+        try {
+            Remove-Item -LiteralPath $acceso.FullName -Force -ErrorAction Stop
+            Write-Log "  Eliminado: $($acceso.FullName)" 'OK'
+            $eliminados++
+        } catch {
+            Write-Log "  No se pudo eliminar $($acceso.FullName): $($_.Exception.Message)" 'AVISO'
+        }
+    }
+
+    if (-not $script:EsDryRun) {
+        Write-Log "  Accesos directos de OneDrive eliminados: $eliminados de $($encontrados.Count)." 'OK'
+    }
+}
+
 function Get-PerfilesLocales {
     <#
         Devuelve las carpetas de perfil locales (C:\Users\*) sin depender del
@@ -3793,6 +3844,7 @@ Install-AllWindowsUpdates
 Disable-OneDriveBackup
 Install-OfficeFromWeb
 Uninstall-OneDrive
+Remove-AccesosDirectosOneDrive
 Install-ChromeFromWeb
 Uninstall-Edge
 Remove-AppsNoDeseadas
