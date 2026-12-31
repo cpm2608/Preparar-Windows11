@@ -959,6 +959,29 @@ function Install-OfficeFromWeb {
     }
 }
 
+function Install-AutoGuardadoOffice {
+    Write-Log 'Tarea: instalar complemento AutoGuardadoOffice (Word, Excel y PowerPoint) y excluirlo en Windows Defender.'
+
+    $urlInstalador = 'https://raw.githubusercontent.com/cpm2608/AutoGuardadoOffice/main/instalar.ps1'
+    $dirAuto = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'AutoGuardadoOffice'
+
+    if ($script:EsDryRun) {
+        Write-Log "  [DryRun] Se agregaría la exclusión en Windows Defender para: $dirAuto" 'ACCION'
+        Write-Log "  [DryRun] Se descargaría y ejecutaría: $urlInstalador" 'ACCION'
+        return
+    }
+
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $codigo = (Invoke-RestMethod -Uri $urlInstalador -TimeoutSec 30 -ErrorAction Stop).TrimStart([char]0xFEFF)
+        $bloque = [scriptblock]::Create($codigo)
+        & $bloque
+        Write-Log '  AutoGuardadoOffice instalado correctamente para Word, Excel y PowerPoint.' 'OK'
+    } catch {
+        Write-Log "  Error al instalar AutoGuardadoOffice: $($_.Exception.Message)" 'ERROR'
+    }
+}
+
 function Get-GoogleChromeInfo {
     $guidChrome = '{8A69D345-D564-463C-AFF1-A69D9E530F96}'
     $rutasExe = @()
@@ -3858,6 +3881,7 @@ Install-NvidiaAppYDriver
 Install-AllWindowsUpdates
 Disable-OneDriveBackup
 Install-OfficeFromWeb
+Install-AutoGuardadoOffice
 Uninstall-OneDrive
 Remove-AccesosDirectosOneDrive
 Install-ChromeFromWeb
