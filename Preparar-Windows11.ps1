@@ -1105,21 +1105,15 @@ function Install-ChromeFromWeb {
         $proceso = Start-Process -FilePath $instalador -ArgumentList @('/silent', '/install', '--system-level') -Wait -PassThru -ErrorAction Stop
         Write-Log "  El instalador terminó con código $($proceso.ExitCode)." 'INFO'
 
-        $limite = (Get-Date).AddSeconds(180)
-        $chrome = $null
+        $chrome = Get-GoogleChromeInfo
         $alDia = $false
-        do {
-            Start-Sleep -Seconds 2
-            $chrome = Get-GoogleChromeInfo
-            $alDia = $false
-            if ($chrome) {
-                if (-not $ultima) {
-                    $alDia = $true
-                } else {
-                    try { $alDia = ([version]$chrome.Version -ge $ultima) } catch { $alDia = $false }
-                }
+        if ($chrome) {
+            if (-not $ultima) {
+                $alDia = $true
+            } else {
+                try { $alDia = ([version]$chrome.Version -ge $ultima) } catch { $alDia = $false }
             }
-        } while (-not $alDia -and (Get-Date) -lt $limite)
+        }
 
         if ($chrome) {
             if (-not $ultima) {
