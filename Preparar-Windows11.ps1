@@ -2462,7 +2462,8 @@ function Remove-ServicioEdge {
             Start-Sleep -Milliseconds 500
         }
     } catch { }
-    & sc.exe delete $Nombre | Out-Null
+    $eapPrev = $ErrorActionPreference
+    try { $ErrorActionPreference = 'Continue'; & sc.exe delete $Nombre 2>$null | Out-Null } finally { $ErrorActionPreference = $eapPrev }
     if ($LASTEXITCODE -eq 0) {
         Write-Log "  Servicio eliminado: $Nombre." 'OK'
     } elseif ($LASTEXITCODE -eq 1060) {
@@ -2575,22 +2576,28 @@ function Enable-PoliticaRegionalEdge {
     } catch {
         Write-Log "  No se pudo habilitar la política regional de Edge: $($_.Exception.Message)" 'AVISO'
     } finally {
-        if ($sddlOriginal) {
-            try {
-                # Restaurar primero la lista de control de acceso (DACL) original.
-                $soloDacl = New-Object System.Security.AccessControl.FileSecurity
-                $soloDacl.SetSecurityDescriptorSddlForm($sddlOriginal, [System.Security.AccessControl.AccessControlSections]::Access)
-                Set-Acl -LiteralPath $archivo -AclObject $soloDacl
-            } catch {
-                Write-Log "  No se pudieron restaurar los permisos originales de $archivo`: $($_.Exception.Message)" 'AVISO'
+        $errorActionAnterior = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            if ($propietarioOriginal) {
+                # Devolver primero el propietario original (TrustedInstaller) usando su SID,
+                # mientras Administradores todavía conserva el control total sobre el archivo.
+                & (Join-Path $env:WINDIR 'System32\icacls.exe') $archivo /setowner "*$propietarioOriginal" 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Log "  No se pudo restaurar el propietario original de $archivo (queda a nombre de Administradores)." 'AVISO'
+                }
             }
-        }
-        if ($propietarioOriginal) {
-            # Devolver el propietario original (TrustedInstaller) usando su SID.
-            & (Join-Path $env:WINDIR 'System32\icacls.exe') $archivo /setowner "*$propietarioOriginal" 2>$null | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                Write-Log "  No se pudo restaurar el propietario original de $archivo (queda a nombre de Administradores)." 'AVISO'
+            if ($sddlOriginal) {
+                try {
+                    $soloDacl = New-Object System.Security.AccessControl.FileSecurity
+                    $soloDacl.SetSecurityDescriptorSddlForm($sddlOriginal, [System.Security.AccessControl.AccessControlSections]::Access)
+                    Set-Acl -LiteralPath $archivo -AclObject $soloDacl
+                } catch {
+                    Write-Log "  No se pudieron restaurar los permisos originales de $archivo`: $($_.Exception.Message)" 'AVISO'
+                }
             }
+        } finally {
+            $ErrorActionPreference = $errorActionAnterior
         }
     }
 }
@@ -3659,6 +3666,72 @@ function Install-NvidiaAppYDriver {
     }
 }
 
+function Set-RegionYFormatoFechaHora {
+    Write-Log 'Tarea: configurar región Español (Nicaragua) con fecha dd/MM/aaaa y hora en formato 12 horas (hh:mm tt / hh:mm:ss tt).'
+
+    $culturaDeseada = 'es-NI'
+    $rutaIntl = 'HKCU:\Control Panel\International'
+    $ajustesIntl = [ordered]@{
+        'sShortDate'  = 'dd/MM/yyyy'
+        'sShortTime'  = 'hh:mm tt'
+        'sTimeFormat' = 'hh:mm:ss tt'
+        'iTime'       = '0'
+        'iTLZero'     = '1'
+    }
+
+    try {
+        $culturaActual = (Get-Culture).Name
+        if ($culturaActual -ne $culturaDeseada) {
+            if ($script:EsDryRun) {
+                Write-Log "  [DryRun] Se cambiaría el formato regional de '$culturaActual' a '$culturaDeseada' (Español (Nicaragua))." 'ACCION'
+            } else {
+                Set-Culture -CultureInfo $culturaDeseada
+                Write-Log "  Formato regional cambiado a $culturaDeseada (Español (Nicaragua))." 'OK'
+            }
+        } else {
+            Write-Log "  El formato regional ya estaba en $culturaDeseada (Español (Nicaragua))." 'OK'
+        }
+    } catch {
+        Write-Log "  No se pudo establecer la cultura $culturaDeseada`: $($_.Exception.Message)" 'AVISO'
+    }
+
+    $huboCambio = $false
+    foreach ($nombre in $ajustesIntl.Keys) {
+        $valorDeseado = $ajustesIntl[$nombre]
+        $valorActual = Get-ValorRegistro -Ruta $rutaIntl -Nombre $nombre
+        if ($null -ne $valorActual -and ([string]$valorActual -eq $valorDeseado)) {
+            Write-Log "  Ya aplicado: $nombre = '$valorDeseado'." 'OK'
+            continue
+        }
+        if ($script:EsDryRun) {
+            Write-Log "  [DryRun] Se pondría $nombre = '$valorDeseado' en $rutaIntl." 'ACCION'
+            continue
+        }
+        try {
+            if (-not (Test-Path -LiteralPath $rutaIntl)) { New-Item -Path $rutaIntl -Force | Out-Null }
+            New-ItemProperty -Path $rutaIntl -Name $nombre -Value $valorDeseado -PropertyType String -Force | Out-Null
+            Write-Log "  Configurado: $nombre = '$valorDeseado'." 'OK'
+            $huboCambio = $true
+        } catch {
+            Write-Log "  No se pudo configurar $nombre en $rutaIntl`: $($_.Exception.Message)" 'AVISO'
+        }
+    }
+
+    if ($huboCambio -and -not $script:EsDryRun) {
+        try {
+            if (-not ('PrepaIntlNotify' -as [type])) {
+                $codigoCs = 'using System; using System.Runtime.InteropServices; public static class PrepaIntlNotify { [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult); }'
+                Add-Type -TypeDefinition $codigoCs -ErrorAction Stop
+            }
+            $resultadoMsg = [UIntPtr]::Zero
+            [void][PrepaIntlNotify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'intl', 2, 5000, [ref]$resultadoMsg)
+            Write-Log '  Notificación de cambio regional enviada a Windows.' 'OK'
+        } catch {
+            Write-Log "  Los cambios de fecha y hora se aplicarán al reiniciar sesión o Explorer: $($_.Exception.Message)" 'INFO'
+        }
+    }
+}
+
 function Update-WingetPackages {
     Write-Log 'Tarea: actualizar todos los paquetes instalados mediante winget (aceptando todos los acuerdos).'
 
@@ -3740,6 +3813,7 @@ Install-NilesoftShellFromWeb
 Set-EscritorioYExplorador
 Disable-TelemetriaYSugerencias
 Set-ConfiguracionBlocNotas
+Set-RegionYFormatoFechaHora
 Update-WingetPackages
 
 Write-Log '=== Fin de Preparar-Windows11 ==='
