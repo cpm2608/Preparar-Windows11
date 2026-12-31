@@ -40,6 +40,7 @@ Ejemplo:
 - Configura las opciones de Windows Update e instala actualizaciones pendientes **(sin actualizaciones opcionales)**.
 - Desactiva la copia de seguridad de carpetas conocidas de OneDrive y desinstala OneDrive.
 - Instala o actualiza **Microsoft 365** (`O365ProPlusRetail`, x64, `es-mx`) verificando la última versión estable disponible (omite si ya está al día y borra el instalador al terminar).
+- Instala **AutoGuardadoOffice** para Word, Excel y PowerPoint (con exclusión en Windows Defender para %LOCALAPPDATA%\AutoGuardadoOffice).
 - Instala o actualiza **Google Chrome** y **Nilesoft Shell** verificando la última versión estable disponible (y borra los instaladores al terminar).
 - Instala **Wintoys** desde Microsoft Store (si no está instalado).
 - Desinstala **Microsoft Edge** (conservando WebView2 por defecto) y bloquea su reinstalación.
