@@ -3995,12 +3995,15 @@ function Set-RegionYFormatoFechaHora {
 
     $culturaDeseada = 'es-NI'
     $rutaIntl = 'HKCU:\Control Panel\International'
+    $rutaIntlDefault = 'Registry::HKEY_USERS\.DEFAULT\Control Panel\International'
     $ajustesIntl = [ordered]@{
         'sShortDate'  = @{ Id = 0x001F; Valor = 'dd/MM/yyyy' }
         'sShortTime'  = @{ Id = 0x0079; Valor = 'hh:mm tt' }
         'sTimeFormat' = @{ Id = 0x1003; Valor = 'hh:mm:ss tt' }
         'iTime'       = @{ Id = 0x0023; Valor = '0' }
-        'iTLZero'     = @{ Id = 0x0000; Valor = '1' }
+        'iTLZero'     = @{ Id = 0x0025; Valor = '1' }
+        's1159'       = @{ Id = 0x0028; Valor = 'a. m.' }
+        's2359'       = @{ Id = 0x0029; Valor = 'p. m.' }
     }
 
     try {
@@ -4030,17 +4033,11 @@ function Set-RegionYFormatoFechaHora {
         }
     }
 
-    $huboCambio = $false
     foreach ($nombre in $ajustesIntl.Keys) {
         $valorDeseado = $ajustesIntl[$nombre].Valor
         $lcType = [uint32]$ajustesIntl[$nombre].Id
-        $valorActual = Get-ValorRegistro -Ruta $rutaIntl -Nombre $nombre
-        if ($null -ne $valorActual -and ([string]$valorActual -eq $valorDeseado)) {
-            Write-Log "  Ya aplicado: $nombre = '$valorDeseado'." 'OK'
-            continue
-        }
         if ($script:EsDryRun) {
-            Write-Log "  [DryRun] Se aplicaría $nombre = '$valorDeseado' mediante SetLocaleInfo y registro ($rutaIntl)." 'ACCION'
+            Write-Log "  [DryRun] Se aplicaría $nombre = '$valorDeseado' mediante SetLocaleInfo, registro HKCU y .DEFAULT." 'ACCION'
             continue
         }
         try {
@@ -4050,24 +4047,37 @@ function Set-RegionYFormatoFechaHora {
             }
             if (-not (Test-Path -LiteralPath $rutaIntl)) { New-Item -Path $rutaIntl -Force | Out-Null }
             New-ItemProperty -Path $rutaIntl -Name $nombre -Value $valorDeseado -PropertyType String -Force | Out-Null
+            if (Test-Path -LiteralPath $rutaIntlDefault) {
+                New-ItemProperty -Path $rutaIntlDefault -Name $nombre -Value $valorDeseado -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
+            }
             if ($aplicadoWin32) {
                 Write-Log "  Configurado (Win32 + registro): $nombre = '$valorDeseado'." 'OK'
             } else {
                 Write-Log "  Configurado (registro): $nombre = '$valorDeseado'." 'OK'
             }
-            $huboCambio = $true
         } catch {
             Write-Log "  No se pudo configurar $nombre en $rutaIntl`: $($_.Exception.Message)" 'AVISO'
         }
     }
 
-    if ($huboCambio -and -not $script:EsDryRun -and ('PrepaIntlNotify' -as [type])) {
-        try {
-            $resultadoMsg = [UIntPtr]::Zero
-            [void][PrepaIntlNotify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'intl', 2, 5000, [ref]$resultadoMsg)
-            Write-Log '  Notificación de cambio regional enviada a Windows (WM_SETTINGCHANGE).' 'OK'
-        } catch {
-            Write-Log "  Los cambios de fecha y hora se aplicarán al reiniciar sesión o Explorer: $($_.Exception.Message)" 'INFO'
+    if (-not $script:EsDryRun) {
+        # Copiar los ajustes regionales a la pantalla de bienvenida y nuevas cuentas (evita que Windows los revierta).
+        if (Get-Command 'Copy-UserInternationalSettingsToSystem' -ErrorAction SilentlyContinue) {
+            try {
+                Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true -ErrorAction Stop
+                Write-Log '  Ajustes regionales copiados a la pantalla de bienvenida y cuentas del sistema.' 'OK'
+            } catch {
+                Write-Log "  No se pudo copiar la configuración regional al sistema: $($_.Exception.Message)" 'AVISO'
+            }
+        }
+        if ('PrepaIntlNotify' -as [type]) {
+            try {
+                $resultadoMsg = [UIntPtr]::Zero
+                [void][PrepaIntlNotify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'intl', 2, 5000, [ref]$resultadoMsg)
+                Write-Log '  Notificación de cambio regional enviada a Windows (WM_SETTINGCHANGE).' 'OK'
+            } catch {
+                Write-Log "  Los cambios de fecha y hora se aplicarán al reiniciar sesión o Explorer: $($_.Exception.Message)" 'INFO'
+            }
         }
     }
 }
