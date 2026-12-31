@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Prepara Windows 11 aplicando ajustes de configuración con un solo comando.
 
