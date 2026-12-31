@@ -2263,7 +2263,9 @@ public static class PrepaKnownFolder {
             }
         }
 
-        if (Test-Path -LiteralPath $origen) {
+        if ($d.Nombre -eq 'Documentos') {
+            Write-Log "  'Documentos': desvinculación forzosa (los archivos existentes se dejan en '$origen')." 'INFO'
+        } elseif (Test-Path -LiteralPath $origen) {
             Write-Log "  Copiando '$($d.Nombre)' de '$origen' a '$destino'..."
             $errorActionAnterior = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -2374,13 +2376,24 @@ function Uninstall-OneDrive {
     # Desvincular y devolver primero las carpetas conocidas que estén dentro de OneDrive.
     Restore-CarpetasConocidasDesdeOneDrive
 
-    # Protección: no borrar la carpeta de usuario si contiene carpetas conocidas redirigidas.
+    # Protección: no borrar la carpeta de usuario si contiene carpetas conocidas redirigidas
+    # o si OneDrive\Documents (o OneDrive\Documentos) conserva archivos dejados intencionalmente.
     $borrarCarpetaUsuario = $true
     $prefijoOneDrive = $carpetaUsuario.TrimEnd('\') + '\'
     foreach ($c in @(Get-CarpetasConocidas)) {
         if ($c.Ruta -and (($c.Ruta -ieq $carpetaUsuario) -or $c.Ruta.StartsWith($prefijoOneDrive, [System.StringComparison]::OrdinalIgnoreCase))) {
             $borrarCarpetaUsuario = $false
             Write-Log "  ATENCIÓN: la carpeta conocida '$($c.Nombre)' está redirigida a $($c.Ruta) (dentro de OneDrive). No se eliminará la carpeta de usuario para no perder archivos." 'AVISO'
+        }
+    }
+    foreach ($nombreDoc in @('Documents', 'Documentos')) {
+        $rutaDocOneDrive = Join-Path -Path $carpetaUsuario -ChildPath $nombreDoc
+        if (Test-Path -LiteralPath $rutaDocOneDrive) {
+            $archivosDoc = @(Get-ChildItem -LiteralPath $rutaDocOneDrive -Recurse -Force -File -ErrorAction SilentlyContinue)
+            if ($archivosDoc.Count -gt 0) {
+                $borrarCarpetaUsuario = $false
+                Write-Log "  Se conserva $carpetaUsuario porque '$rutaDocOneDrive' contiene $($archivosDoc.Count) archivo(s) dejados en OneDrive." 'AVISO'
+            }
         }
     }
 
