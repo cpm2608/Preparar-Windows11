@@ -3438,6 +3438,42 @@ function Install-NilesoftShellFromWeb {
     }
 }
 
+function Update-WingetPackages {
+    Write-Log 'Tarea: actualizar todos los paquetes instalados mediante winget (aceptando todos los acuerdos).'
+
+    $winget = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+    if (-not $winget) {
+        Write-Log '  No se encontró winget.exe; se omite la actualización de paquetes.' 'AVISO'
+        return
+    }
+
+    $argumentos = @(
+        'upgrade'
+        '--all'
+        '--accept-package-agreements'
+        '--accept-source-agreements'
+        '--silent'
+        '--disable-interactivity'
+    )
+
+    if ($script:EsDryRun) {
+        Write-Log "  [DryRun] Se ejecutaría: winget $($argumentos -join ' ')" 'ACCION'
+        return
+    }
+
+    try {
+        Write-Log "  Ejecutando: winget $($argumentos -join ' ') (puede tardar varios minutos)..."
+        $proceso = Start-Process -FilePath $winget.Source -ArgumentList $argumentos -Wait -PassThru -NoNewWindow -ErrorAction Stop
+        if ($proceso.ExitCode -eq 0) {
+            Write-Log '  Todos los paquetes de winget se actualizaron correctamente.' 'OK'
+        } else {
+            Write-Log "  winget terminó con código $($proceso.ExitCode) al actualizar paquetes." 'AVISO'
+        }
+    } catch {
+        Write-Log "  No se pudieron actualizar los paquetes con winget: $($_.Exception.Message)" 'AVISO'
+    }
+}
+
 function Set-ConfiguracionBlocNotas {
     Write-Log 'Tarea: desactivar herramientas de escritura (IA) en el Bloc de notas y configurar inicio de sesión.'
 
@@ -3482,6 +3518,7 @@ Install-NilesoftShellFromWeb
 Set-EscritorioYExplorador
 Disable-TelemetriaYSugerencias
 Set-ConfiguracionBlocNotas
+Update-WingetPackages
 
 Write-Log '=== Fin de Preparar-Windows11 ==='
 
