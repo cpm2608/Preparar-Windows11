@@ -3993,6 +3993,24 @@ function Install-NvidiaAppYDriver {
 function Set-RegionYFormatoFechaHora {
     Write-Log 'Tarea: configurar región Español (Nicaragua) con fecha dd/MM/aaaa y hora en formato 12 horas (hh:mm tt / hh:mm:ss tt).'
 
+    # Desactivar sincronización en la nube de "Preferencias de idioma y diccionario"
+    # para que la cuenta Microsoft no sobrescriba los formatos de fecha y hora.
+    Set-DwordRegistro -Ruta 'HKCU:\Software\Microsoft\Windows\CurrentVersion\SettingSync\Groups\Language' `
+        -Nombre 'Enabled' -Valor 0 `
+        -Descripcion 'Desactivar copia de seguridad/sincronización de Preferencias de idioma y diccionario'
+    Set-DwordRegistro -Ruta 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' `
+        -Nombre 'DisableLanguageSettingSync' -Valor 2 `
+        -Descripcion 'Impedir sincronización de preferencias de idioma (equipo)'
+    Set-DwordRegistro -Ruta 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' `
+        -Nombre 'DisableLanguageSettingSyncUserOverride' -Valor 1 `
+        -Descripcion 'Bloquear cambio de sincronización de preferencias de idioma (equipo)'
+    Set-DwordRegistro -Ruta 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' `
+        -Nombre 'DisableLanguageSettingSync' -Valor 2 `
+        -Descripcion 'Impedir sincronización de preferencias de idioma (usuario)'
+    Set-DwordRegistro -Ruta 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' `
+        -Nombre 'DisableLanguageSettingSyncUserOverride' -Valor 1 `
+        -Descripcion 'Bloquear cambio de sincronización de preferencias de idioma (usuario)'
+
     $culturaDeseada = 'es-NI'
     $rutaIntl = 'HKCU:\Control Panel\International'
     $rutaIntlDefault = 'Registry::HKEY_USERS\.DEFAULT\Control Panel\International'
