@@ -59,9 +59,11 @@ $script:QuitarWebView2 = [bool]$RemoveWebView2
 
 $script:UrlRemotaScript = 'https://raw.githubusercontent.com/cpm2608/Preparar-Windows11/main/Preparar-Windows11.ps1'
 
-# Si no hay permisos de administrador (y no es una simulación), relanzar elevado (UAC).
+# Si no hay permisos de administrador (y no es una simulación), relanzar elevado (UAC)
+# conservando Windows Terminal (wt.exe) y la edición de PowerShell cuando estén disponibles.
 if (-not $DryRun -and -not (Test-EsAdministrador)) {
     Write-Host 'Se necesitan permisos de administrador. Abriendo una ventana elevada...' -ForegroundColor Yellow
+    $shellExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
     if ($PSCommandPath) {
         $argumentos = @(
             '-NoProfile'
@@ -78,9 +80,9 @@ if (-not $DryRun -and -not (Test-EsAdministrador)) {
         if ($ForceChrome) { $params += '-ForceChrome' }
         if ($RemoveWebView2) { $params += '-RemoveWebView2' }
         $comando = if ($params.Count -gt 0) {
-            "& ([scriptblock]::Create((irm '$($script:UrlRemotaScript)'))) $($params -join ' ')"
+            "& ([scriptblock]::Create((irm '$($script:UrlRemotaScript)').TrimStart([char]0xFEFF))) $($params -join ' ')"
         } else {
-            "irm '$($script:UrlRemotaScript)' | iex"
+            "(irm '$($script:UrlRemotaScript)').TrimStart([char]0xFEFF) | iex"
         }
         $argumentos = @(
             '-NoProfile'
@@ -90,7 +92,12 @@ if (-not $DryRun -and -not (Test-EsAdministrador)) {
         )
     }
     try {
-        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argumentos
+        $wt = Get-Command 'wt.exe' -ErrorAction SilentlyContinue
+        if ($wt) {
+            Start-Process -FilePath $wt.Source -Verb RunAs -ArgumentList (@($shellExe) + $argumentos)
+        } else {
+            Start-Process -FilePath $shellExe -Verb RunAs -ArgumentList $argumentos
+        }
     } catch {
         Write-Host "No se pudo abrir la ventana elevada: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host 'Ejecuta el script desde una consola de PowerShell abierta como administrador.' -ForegroundColor Yellow
