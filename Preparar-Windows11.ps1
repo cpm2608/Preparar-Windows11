@@ -1732,6 +1732,30 @@ function Set-BloqueoReinstalacionApps {
     foreach ($politica in $politicas) {
         Set-DwordRegistro -Ruta $politica.Ruta -Nombre $politica.Nombre -Valor $politica.Valor -Descripcion $politica.Descripcion
     }
+
+    # Evitar que Microsoft 365 ancle Copilot a la barra de tareas.
+    Set-DwordRegistro -Ruta 'HKLM:\SOFTWARE\Policies\Microsoft\Cloud\Office\16.0\Common\copilot' `
+        -Nombre 'PinCopilotToTaskbar' -Valor 0 `
+        -Descripcion 'Impedir que Microsoft 365 ancle Copilot a la barra de tareas'
+
+    # Marcar Copilot y Microsoft 365 Copilot (OfficeHub) como Deprovisioned en AppxAllUserStore
+    # para que Windows Update / Microsoft Store nunca los vuelvan a aprovisionar.
+    if (-not $script:EsDryRun) {
+        foreach ($pfName in @(
+            'Microsoft.MicrosoftOfficeHub_8wekyb3d8bbwe',
+            'Microsoft.Copilot_8wekyb3d8bbwe'
+        )) {
+            $rutaDeprov = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Deprovisioned\$pfName"
+            try {
+                if (-not (Test-Path -LiteralPath $rutaDeprov)) {
+                    New-Item -Path $rutaDeprov -Force | Out-Null
+                    Write-Log "  Bloqueado reaprovisionamiento Appx (Deprovisioned): $pfName" 'OK'
+                }
+            } catch {
+                Write-Log "  No se pudo registrar Deprovisioned para $pfName`: $($_.Exception.Message)" 'AVISO'
+            }
+        }
+    }
 }
 
 function Remove-AppsNoDeseadas {
@@ -4174,9 +4198,11 @@ function Update-WingetPackages {
     }
 
     try {
-        # Bloquear Microsoft.OneDrive en winget para que "winget upgrade --all" nunca lo reinstale.
-        Start-Process -FilePath $winget.Source -ArgumentList @('pin', 'add', '--id', 'Microsoft.OneDrive', '--blocking', '--accept-source-agreements') -Wait -NoNewWindow -ErrorAction SilentlyContinue | Out-Null
-        Write-Log '  Microsoft.OneDrive bloqueado en winget (pin --blocking) para evitar reinstalación.' 'INFO'
+        # Bloquear Microsoft.OneDrive y Microsoft 365 Copilot en winget para que "winget upgrade --all" nunca los reinstale.
+        foreach ($idBloqueo in @('Microsoft.OneDrive', '9WZDNCRD29V9')) {
+            Start-Process -FilePath $winget.Source -ArgumentList @('pin', 'add', '--id', $idBloqueo, '--blocking', '--accept-source-agreements') -Wait -NoNewWindow -ErrorAction SilentlyContinue | Out-Null
+        }
+        Write-Log '  Microsoft.OneDrive y Microsoft 365 Copilot (9WZDNCRD29V9) bloqueados en winget (pin --blocking).' 'INFO'
     } catch { }
 
     try {
