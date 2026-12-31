@@ -1602,8 +1602,15 @@ function Set-TaskbarChromeFirst {
         return
     }
 
-    # Cerrar Explorer por completo usando taskkill (evita que Winlogon lo reinicie automáticamente
-    # como ocurre con Stop-Process -Force en Windows 11).
+    # Cerrar Explorer por completo desactivando temporalmente AutoRestartShell en Winlogon
+    # para que Windows 11 no lo relance automáticamente antes de limpiar Taskband.
+    $rutaWinlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $autoRestartPrevio = $null
+    try {
+        $autoRestartPrevio = Get-ValorRegistro -Ruta $rutaWinlogon -Nombre 'AutoRestartShell'
+        New-ItemProperty -Path $rutaWinlogon -Name 'AutoRestartShell' -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+    } catch { }
+
     $errorActionAnteriorExp = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -1617,6 +1624,9 @@ function Set-TaskbarChromeFirst {
     }
 
     if (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue) {
+        if ($null -ne $autoRestartPrevio) {
+            try { New-ItemProperty -Path $rutaWinlogon -Name 'AutoRestartShell' -Value ([int]$autoRestartPrevio) -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null } catch { }
+        }
         Write-Log '  No se pudo cerrar Explorer por completo; se omite el reinicio de la barra de tareas.' 'AVISO'
         try {
             if ($habiaLayout -and $null -ne $bytesLayoutPrevio) { [IO.File]::WriteAllBytes($rutaLayout, $bytesLayoutPrevio) }
@@ -1646,11 +1656,12 @@ function Set-TaskbarChromeFirst {
         try { Remove-Item -LiteralPath $carpetaDefaultLayouts -Recurse -Force -ErrorAction Stop } catch { }
     }
 
-    Start-Sleep -Seconds 2
-    for ($i = 0; $i -lt 8; $i++) {
-        if (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue) { break }
-        Start-Sleep -Milliseconds 500
+    # Restaurar AutoRestartShell antes de iniciar Explorer nuevamente.
+    if ($null -ne $autoRestartPrevio) {
+        try { New-ItemProperty -Path $rutaWinlogon -Name 'AutoRestartShell' -Value ([int]$autoRestartPrevio) -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null } catch { }
     }
+
+    Start-Sleep -Seconds 2
     if (-not (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue)) {
         try {
             Start-Process -FilePath 'explorer.exe' -ErrorAction Stop
