@@ -2081,19 +2081,28 @@ function Remove-CarpetaForzada {
         [switch]$TomarPropiedad
     )
     if (-not (Test-Path -LiteralPath $Ruta)) { return $true }
-    if ($TomarPropiedad) {
-        # Tomar propiedad y dar control total a Administradores antes de borrar.
-        # takeown espera "S" (Sí) en Windows en español y "Y" (Yes) en inglés.
-        $respuesta = 'Y'
-        if ((Get-UICulture).Name -like 'es*') { $respuesta = 'S' }
-        & (Join-Path $env:WINDIR 'System32\takeown.exe') /f $Ruta /r /a /d $respuesta 2>$null | Out-Null
-        & (Join-Path $env:WINDIR 'System32\icacls.exe') $Ruta /grant '*S-1-5-32-544:(F)' /t /c 2>$null | Out-Null
-    }
+    $errorActionAnterior = $ErrorActionPreference
     try {
-        Remove-Item -LiteralPath $Ruta -Recurse -Force -ErrorAction Stop
-    } catch {
-        # Segundo intento con rd por si hay rutas largas, atributos especiales o archivos bloqueados.
-        & cmd.exe /c "rd /s /q `"$Ruta`"" 2>$null | Out-Null
+        # En PowerShell 5.1, con $ErrorActionPreference = 'Stop', cualquier línea
+        # en stderr de takeown, icacls o cmd/rd (p. ej. "Acceso denegado" en un
+        # DLL en uso) se convierte en una excepción fatal NativeCommandError.
+        $ErrorActionPreference = 'Continue'
+        if ($TomarPropiedad) {
+            # Tomar propiedad y dar control total a Administradores antes de borrar.
+            # takeown espera "S" (Sí) en Windows en español y "Y" (Yes) en inglés.
+            $respuesta = 'Y'
+            if ((Get-UICulture).Name -like 'es*') { $respuesta = 'S' }
+            & (Join-Path $env:WINDIR 'System32\takeown.exe') /f $Ruta /r /a /d $respuesta 2>$null | Out-Null
+            & (Join-Path $env:WINDIR 'System32\icacls.exe') $Ruta /grant '*S-1-5-32-544:(F)' /t /c 2>$null | Out-Null
+        }
+        try {
+            Remove-Item -LiteralPath $Ruta -Recurse -Force -ErrorAction Stop
+        } catch {
+            # Segundo intento con rd por si hay rutas largas, atributos especiales o archivos bloqueados.
+            & cmd.exe /c "rd /s /q `"$Ruta`"" 2>$null | Out-Null
+        }
+    } finally {
+        $ErrorActionPreference = $errorActionAnterior
     }
     return (-not (Test-Path -LiteralPath $Ruta))
 }
