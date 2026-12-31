@@ -42,7 +42,7 @@ Ejemplo:
 - Instala o actualiza **Microsoft 365** (`O365ProPlusRetail`, x64, `es-mx`) verificando la última versión estable disponible (omite si ya está al día y borra el instalador al terminar).
 - Instala **AutoGuardadoOffice** para Word, Excel y PowerPoint (con exclusión en Windows Defender para %LOCALAPPDATA%\AutoGuardadoOffice).
 - Instala o actualiza **Google Chrome** y **Nilesoft Shell** verificando la última versión estable disponible (y borra los instaladores al terminar).
-- Instala **Wintoys** desde Microsoft Store (si no está instalado).
+- Instala **NanaZip** desde Microsoft Store (si no está instalado).
 - Desinstala **Microsoft Edge** (conservando WebView2 por defecto) y bloquea su reinstalación.
 - Elimina aplicaciones preinstaladas no deseadas y bloquea su reinstalación.
 - Configura el menú Inicio en modo lista con Chrome y Microsoft Store, y ancla Chrome primero en la barra de tareas.

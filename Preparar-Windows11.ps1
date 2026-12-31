@@ -3181,34 +3181,34 @@ function Uninstall-Edge {
     }
 }
 
-function Install-WintoysFromStore {
-    Write-Log 'Tarea: instalar Wintoys desde Microsoft Store.'
+function Install-NanaZipFromStore {
+    Write-Log 'Tarea: instalar NanaZip desde Microsoft Store.'
 
     $instalado = $null
     try {
-        $instalado = Get-AppxPackage -Name '*Wintoys*' -ErrorAction SilentlyContinue | Select-Object -First 1
+        $instalado = Get-AppxPackage -Name '*NanaZip*' -ErrorAction SilentlyContinue | Select-Object -First 1
     } catch { }
     if ($instalado) {
-        Write-Log "  Wintoys ya está instalado ($($instalado.PackageFullName))." 'OK'
+        Write-Log "  NanaZip ya está instalado ($($instalado.PackageFullName))." 'OK'
         return
     }
 
     $winget = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
     if (-not $winget) {
-        Write-Log '  No se encontró winget.exe; instala Wintoys manualmente desde Microsoft Store (ID: 9P8LTPGCBZXD).' 'AVISO'
+        Write-Log '  No se encontró winget.exe; instala NanaZip manualmente desde Microsoft Store (ID: 9N8G7TSCL18R).' 'AVISO'
         return
     }
 
     if ($script:EsDryRun) {
-        Write-Log '  [DryRun] Se instalaría Wintoys desde Microsoft Store mediante: winget install --id 9P8LTPGCBZXD --source msstore --silent --accept-package-agreements --accept-source-agreements' 'ACCION'
+        Write-Log '  [DryRun] Se instalaría NanaZip desde Microsoft Store mediante: winget install --id 9N8G7TSCL18R --source msstore --silent --accept-package-agreements --accept-source-agreements' 'ACCION'
         return
     }
 
     try {
-        Write-Log '  Ejecutando winget para instalar Wintoys (ID: 9P8LTPGCBZXD)...'
+        Write-Log '  Ejecutando winget para instalar NanaZip (ID: 9N8G7TSCL18R)...'
         $argumentos = @(
             'install'
-            '--id', '9P8LTPGCBZXD'
+            '--id', '9N8G7TSCL18R'
             '--source', 'msstore'
             '--silent'
             '--accept-package-agreements'
@@ -3216,12 +3216,12 @@ function Install-WintoysFromStore {
         )
         $proceso = Start-Process -FilePath $winget.Source -ArgumentList $argumentos -Wait -PassThru -NoNewWindow -ErrorAction Stop
         if ($proceso.ExitCode -eq 0) {
-            Write-Log '  Wintoys se instaló correctamente desde Microsoft Store.' 'OK'
+            Write-Log '  NanaZip se instaló correctamente desde Microsoft Store.' 'OK'
         } else {
-            Write-Log "  winget terminó con código $($proceso.ExitCode) al instalar Wintoys." 'AVISO'
+            Write-Log "  winget terminó con código $($proceso.ExitCode) al instalar NanaZip." 'AVISO'
         }
     } catch {
-        Write-Log "  No se pudo instalar Wintoys: $($_.Exception.Message)" 'AVISO'
+        Write-Log "  No se pudo instalar NanaZip: $($_.Exception.Message)" 'AVISO'
     }
 }
 
@@ -3893,7 +3893,7 @@ Set-TaskbarChromeFirst
 Enable-DarkMode
 Enable-NetworkDiscovery
 Enable-ClipboardHistory
-Install-WintoysFromStore
+Install-NanaZipFromStore
 Install-NilesoftShellFromWeb
 Set-EscritorioYExplorador
 Disable-TelemetriaYSugerencias
