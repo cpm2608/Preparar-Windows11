@@ -48,6 +48,7 @@ Ejemplo:
 - Oculta el icono de contenido destacado y la Papelera del escritorio, muestra la Papelera y quita **Galería** en el Explorador, muestra extensiones de archivo, activa **Finalizar tarea** en la barra de tareas y refresca los iconos.
 - Desactiva telemetría, resultados web al buscar, recomendaciones, sugerencias de autoinstalación, experiencias personalizadas, consejos en línea, página de inicio y contenido sugerido de Configuración, experiencia de bienvenida y *"Termina de configurar su dispositivo"*.
 - Desactiva herramientas de escritura (IA) en el Bloc de notas mediante directiva (`DisableAIFeatures = 1`).
+- Actualiza todos los paquetes instalados con `winget upgrade --all` aceptando todos los acuerdos automáticamente (`--accept-package-agreements --accept-source-agreements --silent --disable-interactivity`).
 
 ## Registro (log)
 
