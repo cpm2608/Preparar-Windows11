@@ -1983,6 +1983,24 @@ function Remove-AppsNoDeseadas {
         }
     }
 
+    # Eliminar accesos directos huérfanos de Copilot en Menú Inicio, barra de tareas y Escritorio.
+    $carpetasAccesosCopilot = @(
+        (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Windows\Start Menu\Programs'),
+        (Join-Path -Path $env:ProgramData -ChildPath 'Microsoft\Windows\Start Menu\Programs'),
+        (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath 'Desktop'),
+        (Join-Path -Path $env:PUBLIC -ChildPath 'Desktop')
+    )
+    foreach ($dirAcceso in $carpetasAccesosCopilot) {
+        if (-not (Test-Path -LiteralPath $dirAcceso)) { continue }
+        foreach ($lnk in @(Get-ChildItem -LiteralPath $dirAcceso -Recurse -Filter '*Copilot*.lnk' -File -Force -ErrorAction SilentlyContinue)) {
+            try {
+                Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
+                Write-Log "  Acceso directo residual de Copilot eliminado: $($lnk.FullName)" 'OK'
+            } catch { }
+        }
+    }
+
     # 5) Borrar datos residuales de las apps en todos los perfiles locales.
     foreach ($carpeta in @($datosAppx + $datosCopilot)) {
         if (-not (Test-Path -LiteralPath $carpeta)) { continue }
@@ -3962,6 +3980,57 @@ function Set-RegionYFormatoFechaHora {
         }
     }
 }
+function Update-MicrosoftStoreApps {
+    Write-Log 'Tarea: actualizar todas las aplicaciones de Microsoft Store antes de desinstalar las no deseadas.'
+
+    if ($script:EsDryRun) {
+        Write-Log '  [DryRun] Se actualizarían las aplicaciones de Microsoft Store (escaneo MDM + winget upgrade --all --source msstore).' 'ACCION'
+        return
+    }
+
+    # 1) Disparar escaneo de actualizaciones en Microsoft Store mediante CIM (no bloqueante).
+    try {
+        $instanciaMdm = Get-CimInstance -Namespace 'root/cimv2/mdm/dmmap' -ClassName 'MDM_EnterpriseModernAppManagement_AppManagement01' -ErrorAction SilentlyContinue
+        if ($instanciaMdm) {
+            Invoke-CimMethod -InputObject $instanciaMdm -MethodName 'UpdateScanMethod' -ErrorAction SilentlyContinue | Out-Null
+            Write-Log '  Escaneo de actualizaciones de Microsoft Store iniciado.' 'INFO'
+        }
+    } catch { }
+
+    # 2) Actualizar los paquetes de Microsoft Store mediante winget.
+    $winget = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+    if (-not $winget) {
+        Write-Log '  No se encontró winget.exe; se omite la actualización de apps de la tienda por winget.' 'AVISO'
+        return
+    }
+
+    try {
+        Write-Log '  Actualizando orígenes de winget...'
+        Start-Process -FilePath $winget.Source -ArgumentList @('source', 'update') -Wait -NoNewWindow -ErrorAction SilentlyContinue | Out-Null
+    } catch { }
+
+    try {
+        Write-Log '  Ejecutando: winget upgrade --all --source msstore (puede tardar varios minutos)...'
+        $argumentos = @(
+            'upgrade'
+            '--all'
+            '--source', 'msstore'
+            '--accept-package-agreements'
+            '--accept-source-agreements'
+            '--silent'
+            '--disable-interactivity'
+        )
+        $proceso = Start-Process -FilePath $winget.Source -ArgumentList $argumentos -Wait -PassThru -NoNewWindow -ErrorAction Stop
+        if ($proceso.ExitCode -eq 0) {
+            Write-Log '  Todas las aplicaciones de Microsoft Store se actualizaron correctamente.' 'OK'
+        } else {
+            Write-Log "  winget terminó con código $($proceso.ExitCode) al actualizar apps de Microsoft Store." 'AVISO'
+        }
+    } catch {
+        Write-Log "  No se pudieron actualizar las apps de Microsoft Store: $($_.Exception.Message)" 'AVISO'
+    }
+}
+
 function Update-WingetPackages {
     Write-Log 'Tarea: actualizar todos los paquetes instalados mediante winget (aceptando todos los acuerdos).'
 
@@ -4033,6 +4102,7 @@ Uninstall-OneDrive
 Remove-AccesosDirectosOneDrive
 Install-ChromeFromWeb
 Uninstall-Edge
+Update-MicrosoftStoreApps
 Remove-AppsNoDeseadas
 Enable-StartMenuListMode
 Set-StartPinnedApps
