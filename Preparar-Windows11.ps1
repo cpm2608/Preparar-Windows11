@@ -1461,7 +1461,7 @@ function Set-StartPinnedApps {
     }
 
     if ($script:EsDryRun) {
-        Write-Log "  [DryRun] Se haría respaldo de start2.bin y se reescribiría su lista de anclajes: $($idsActuales.Count) anclajes actuales a 2 (Chrome primero y Microsoft Store). Después se limpiaría la caché de mosaicos y se reiniciaría el menú Inicio." 'ACCION'
+        Write-Log "  [DryRun] Se reescribiría la lista de anclajes de start2.bin: $($idsActuales.Count) anclajes actuales a 2 (Chrome primero y Microsoft Store). Después se limpiaría la caché de mosaicos y se reiniciaría el menú Inicio." 'ACCION'
         return
     }
 
@@ -1471,20 +1471,6 @@ function Set-StartPinnedApps {
     )
     $jsonNuevo = $datos | ConvertTo-Json -Depth 100 -Compress
     $planoNuevo = [Text.Encoding]::UTF8.GetBytes($jsonNuevo)
-
-    $carpetaRespaldos = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Preparar-Windows11\Respaldos'
-    try {
-        if (-not (Test-Path -LiteralPath $carpetaRespaldos)) {
-            New-Item -ItemType Directory -Path $carpetaRespaldos -Force | Out-Null
-        }
-    } catch { }
-    $respaldo = Join-Path -Path $carpetaRespaldos -ChildPath ("start2-{0}.bin" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    try {
-        Copy-Item -LiteralPath $rutaStart2 -Destination $respaldo -Force -ErrorAction Stop
-        Write-Log "  Respaldo de start2.bin: $respaldo" 'INFO'
-    } catch {
-        Write-Log "  No se pudo crear el respaldo de start2.bin: $($_.Exception.Message)" 'AVISO'
-    }
 
     # Cerrar el menú Inicio para que no sobrescriba el archivo mientras se escribe.
     foreach ($proceso in @(Get-Process -Name 'StartMenuExperienceHost' -ErrorAction SilentlyContinue)) {
@@ -1511,13 +1497,11 @@ function Set-StartPinnedApps {
         Write-Log "  Menú Inicio actualizado: $($idsActuales.Count) anclajes a 2: Chrome (primero) y Microsoft Store." 'OK'
     } catch {
         Write-Log "  No se pudo actualizar start2.bin: $($_.Exception.Message)" 'AVISO'
-        if (Test-Path -LiteralPath $respaldo) {
-            try {
-                Copy-Item -LiteralPath $respaldo -Destination $rutaStart2 -Force -ErrorAction Stop
-                Write-Log '  Se restauró el respaldo de start2.bin.' 'AVISO'
-            } catch {
-                Write-Log "  Tampoco se pudo restaurar el respaldo: $($_.Exception.Message)" 'ERROR'
-            }
+        try {
+            [IO.File]::WriteAllBytes($rutaStart2, $bytesOriginales)
+            Write-Log '  Se restauró start2.bin original.' 'AVISO'
+        } catch {
+            Write-Log "  Tampoco se pudo restaurar start2.bin original: $($_.Exception.Message)" 'ERROR'
         }
     }
 
@@ -1581,60 +1565,17 @@ function Set-TaskbarChromeFirst {
     }
 
     if ($script:EsDryRun) {
-        Write-Log '  [DryRun] Se escribiría LayoutModification.xml con PinListPlacement="Replace" (Chrome primero, Explorador de archivos y Microsoft Store), con respaldo de Taskband, accesos directos de la barra de tareas, DefaultLayouts.xml y LayoutModification.xml previo; se reiniciaría Explorer para aplicar el diseño y luego se retiraría el XML.' 'ACCION'
+        Write-Log '  [DryRun] Se escribiría LayoutModification.xml con PinListPlacement="Replace" (Chrome primero, Explorador de archivos y Microsoft Store); se reiniciaría Explorer para aplicar el diseño y luego se retiraría el XML.' 'ACCION'
         return
     }
 
-    $carpetaRespaldos = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Preparar-Windows11\Respaldos'
-    try {
-        if (-not (Test-Path -LiteralPath $carpetaRespaldos)) {
-            New-Item -ItemType Directory -Path $carpetaRespaldos -Force | Out-Null
-        }
-    } catch { }
-    $sello = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $respaldoTaskband = Join-Path -Path $carpetaRespaldos -ChildPath "Taskband-$sello.reg"
-    $respaldoQuickLaunch = Join-Path -Path $carpetaRespaldos -ChildPath "TaskBar-$sello"
-    $respaldoDefaultLayouts = Join-Path -Path $carpetaRespaldos -ChildPath "DefaultLayouts-$sello.xml"
-    $respaldoDefaultLayoutsDir = Join-Path -Path $carpetaRespaldos -ChildPath "DefaultLayouts-$sello"
-    $respaldoLayout = Join-Path -Path $carpetaRespaldos -ChildPath "LayoutModification-$sello.xml"
     $habiaLayout = Test-Path -LiteralPath $rutaLayout
-
-    if (Test-Path -LiteralPath $rutaTaskband) {
-        try {
-            & reg.exe export 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband' $respaldoTaskband /y 2>$null | Out-Null
-            if (Test-Path -LiteralPath $respaldoTaskband) {
-                Write-Log "  Respaldo de Taskband: $respaldoTaskband" 'INFO'
-            }
-        } catch {
-            Write-Log "  No se pudo respaldar Taskband: $($_.Exception.Message)" 'AVISO'
-        }
-    }
-    if (Test-Path -LiteralPath $carpetaQuickLaunch) {
-        try {
-            Copy-Item -LiteralPath $carpetaQuickLaunch -Destination $respaldoQuickLaunch -Recurse -Force -ErrorAction Stop
-            Write-Log "  Respaldo de los accesos directos de la barra de tareas: $respaldoQuickLaunch" 'INFO'
-        } catch {
-            Write-Log "  No se pudieron respaldar los accesos directos de la barra de tareas: $($_.Exception.Message)" 'AVISO'
-        }
-    }
-    if (Test-Path -LiteralPath $archivoDefaultLayouts) {
-        try {
-            Copy-Item -LiteralPath $archivoDefaultLayouts -Destination $respaldoDefaultLayouts -Force -ErrorAction Stop
-            Write-Log "  Respaldo de DefaultLayouts.xml: $respaldoDefaultLayouts" 'INFO'
-        } catch {
-            Write-Log "  No se pudo respaldar DefaultLayouts.xml: $($_.Exception.Message)" 'AVISO'
-        }
-    }
-    if (Test-Path -LiteralPath $carpetaDefaultLayouts) {
-        try { Copy-Item -LiteralPath $carpetaDefaultLayouts -Destination $respaldoDefaultLayoutsDir -Recurse -Force -ErrorAction Stop } catch { }
-    }
+    $bytesLayoutPrevio = $null
     if ($habiaLayout) {
         try {
-            Copy-Item -LiteralPath $rutaLayout -Destination $respaldoLayout -Force -ErrorAction Stop
-            Write-Log "  Respaldo de LayoutModification.xml previo: $respaldoLayout" 'INFO'
+            $bytesLayoutPrevio = [IO.File]::ReadAllBytes($rutaLayout)
         } catch {
             $habiaLayout = $false
-            Write-Log "  No se pudo respaldar el LayoutModification.xml previo: $($_.Exception.Message)" 'AVISO'
         }
     }
 
@@ -1677,7 +1618,7 @@ function Set-TaskbarChromeFirst {
     if (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue) {
         Write-Log '  No se pudo cerrar Explorer por completo; se omite el reinicio de la barra de tareas.' 'AVISO'
         try {
-            if ($habiaLayout) { Copy-Item -LiteralPath $respaldoLayout -Destination $rutaLayout -Force -ErrorAction Stop }
+            if ($habiaLayout -and $null -ne $bytesLayoutPrevio) { [IO.File]::WriteAllBytes($rutaLayout, $bytesLayoutPrevio) }
             elseif (Test-Path -LiteralPath $rutaLayout) { Remove-Item -LiteralPath $rutaLayout -Force -ErrorAction Stop }
         } catch { }
         return
@@ -1730,8 +1671,8 @@ function Set-TaskbarChromeFirst {
     $xmlRetirado = $false
     for ($i = 0; $i -lt 5; $i++) {
         try {
-            if ($habiaLayout) {
-                Copy-Item -LiteralPath $respaldoLayout -Destination $rutaLayout -Force -ErrorAction Stop
+            if ($habiaLayout -and $null -ne $bytesLayoutPrevio) {
+                [IO.File]::WriteAllBytes($rutaLayout, $bytesLayoutPrevio)
             } elseif (Test-Path -LiteralPath $rutaLayout) {
                 Remove-Item -LiteralPath $rutaLayout -Force -ErrorAction Stop
             }
