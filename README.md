@@ -36,6 +36,7 @@ Ejemplo:
 ## ¿Qué hace el script?
 
 - Desactiva el Control Inteligente de Aplicaciones.
+- Si detecta una GPU **NVIDIA**, descarga e instala **NVIDIA App** (`nvidia.com/es-la/software/nvidia-app/`) y la última versión oficial del controlador Game Ready WHQL (GTX 1660 SUPER), eliminando los instaladores al terminar.
 - Configura las opciones de Windows Update e instala actualizaciones pendientes **(sin actualizaciones opcionales)**.
 - Desactiva la copia de seguridad de carpetas conocidas de OneDrive y desinstala OneDrive.
 - Instala o actualiza **Microsoft 365** (`O365ProPlusRetail`, x64, `es-mx`) verificando la última versión estable disponible (omite si ya está al día y borra el instalador al terminar).
