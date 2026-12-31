@@ -75,21 +75,24 @@ if (-not $DryRun -and -not (Test-EsAdministrador)) {
         if ($ForceChrome) { $argumentos += '-ForceChrome' }
         if ($RemoveWebView2) { $argumentos += '-RemoveWebView2' }
     } else {
-        $params = @()
-        if ($ForceOffice) { $params += '-ForceOffice' }
-        if ($ForceChrome) { $params += '-ForceChrome' }
-        if ($RemoveWebView2) { $params += '-RemoveWebView2' }
-        $comando = if ($params.Count -gt 0) {
-            "& ([scriptblock]::Create((irm '$($script:UrlRemotaScript)').TrimStart([char]0xFEFF))) $($params -join ' ')"
-        } else {
-            "(irm '$($script:UrlRemotaScript)').TrimStart([char]0xFEFF) | iex"
+        $scriptTemporal = Join-Path -Path $env:TEMP -ChildPath 'Preparar-Windows11.ps1'
+        try {
+            $contenido = (Invoke-RestMethod -Uri $script:UrlRemotaScript -UseBasicParsing -ErrorAction Stop).TrimStart([char]0xFEFF)
+            [System.IO.File]::WriteAllText($scriptTemporal, $contenido, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {
+            Write-Host "No se pudo descargar el script temporalmente: $($_.Exception.Message)" -ForegroundColor Red
+            Write-Host 'Ejecuta el script desde una consola de PowerShell abierta como administrador.' -ForegroundColor Yellow
+            exit 1
         }
         $argumentos = @(
             '-NoProfile'
-            '-ExecutionPolicy', 'Bypass'
+            '-ExecutionPolicy', 'RemoteSigned'
             '-NoExit'
-            '-Command', "`"$comando`""
+            '-File', "`"$scriptTemporal`""
         )
+        if ($ForceOffice) { $argumentos += '-ForceOffice' }
+        if ($ForceChrome) { $argumentos += '-ForceChrome' }
+        if ($RemoveWebView2) { $argumentos += '-RemoveWebView2' }
     }
     try {
         $wt = Get-Command 'wt.exe' -ErrorAction SilentlyContinue
@@ -2131,6 +2134,164 @@ function Remove-CarpetaForzada {
     return (-not (Test-Path -LiteralPath $Ruta))
 }
 
+function Restore-CarpetasConocidasDesdeOneDrive {
+    <#
+        Desvincula Escritorio, Documentos, Imágenes, Música y Vídeos de OneDrive:
+          - Detiene OneDrive para evitar bloqueos y re-redirecciones.
+          - Verifica que no haya archivos solo en la nube (Files On-Demand).
+          - Copia los archivos locales de OneDrive\<carpeta> a %USERPROFILE%\<carpeta>.
+          - Restablece las rutas en User Shell Folders, Shell Folders y GUIDs de Windows 11.
+          - Llama a SHSetKnownFolderPath para actualizar el sistema al instante.
+    #>
+    $carpetaOneDrive = Join-Path -Path $env:USERPROFILE -ChildPath 'OneDrive'
+    $prefijoOneDrive = $carpetaOneDrive.TrimEnd('\') + '\'
+    $rutaUSF = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+    $rutaSF  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders'
+
+    $definiciones = @(
+        @{
+            Nombre     = 'Escritorio'
+            ValorUSF   = 'Desktop'
+            GuidExtra  = '{754AC886-DF64-4CBA-86B5-F7FBF4FBCEF5}'
+            KnownGuid  = 'B4BFCC3A-DB2C-424C-B029-7FE99A87C641'
+            DestinoRel = 'Desktop'
+        }
+        @{
+            Nombre     = 'Documentos'
+            ValorUSF   = 'Personal'
+            GuidExtra  = '{F42EE2D3-909F-4907-8871-4C22FC0BF756}'
+            KnownGuid  = 'FDD39AD0-238F-46AF-ADB4-6C85480369C7'
+            DestinoRel = 'Documents'
+        }
+        @{
+            Nombre     = 'Imágenes'
+            ValorUSF   = 'My Pictures'
+            GuidExtra  = '{0DDD015D-B06C-45D5-8C4C-F59713854639}'
+            KnownGuid  = '33E28130-4E1E-4676-835A-98395C3BC3BB'
+            DestinoRel = 'Pictures'
+        }
+        @{
+            Nombre     = 'Música'
+            ValorUSF   = 'My Music'
+            GuidExtra  = '{A0C69A99-21C8-4671-8703-7934162FCF1D}'
+            KnownGuid  = '4BD8D571-6D19-48D3-BE97-422220080E43'
+            DestinoRel = 'Music'
+        }
+        @{
+            Nombre     = 'Vídeos'
+            ValorUSF   = 'My Video'
+            GuidExtra  = '{35286A68-3C57-41A1-BBB1-0EAE73D76C95}'
+            KnownGuid  = '18989B1D-99B5-455B-841C-AB7C74E4DDFC'
+            DestinoRel = 'Videos'
+        }
+    )
+
+    $redirigidas = @()
+    foreach ($d in $definiciones) {
+        $raw = Get-ValorRegistro -Ruta $rutaUSF -Nombre $d.ValorUSF
+        if (-not $raw) { continue }
+        $expandida = [Environment]::ExpandEnvironmentVariables([string]$raw)
+        if (($expandida -ieq $carpetaOneDrive) -or $expandida.StartsWith($prefijoOneDrive, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $d.Origen = $expandida
+            $d.Destino = Join-Path -Path $env:USERPROFILE -ChildPath $d.DestinoRel
+            $d.DestinoExpand = "%USERPROFILE%\$($d.DestinoRel)"
+            $redirigidas += $d
+        }
+    }
+
+    if ($redirigidas.Count -eq 0) {
+        return
+    }
+
+    Write-Log 'Tarea: desvincular carpetas conocidas de OneDrive y devolverlas a la carpeta del usuario.'
+
+    if ($script:EsDryRun) {
+        foreach ($d in $redirigidas) {
+            Write-Log "  [DryRun] Se movería '$($d.Nombre)' de '$($d.Origen)' a '$($d.Destino)' y se restablecería el registro." 'ACCION'
+        }
+        return
+    }
+
+    # Detener OneDrive para que no bloquee archivos ni vuelva a redirigir las carpetas.
+    Get-Process -Name 'OneDrive', 'FileCoAuth', 'OneDriveStandaloneUpdater' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+
+    # Cargar helper Win32 SHSetKnownFolderPath una sola vez.
+    if (-not ('PrepaKnownFolder' -as [type])) {
+        try {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PrepaKnownFolder {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHSetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, string pszPath);
+}
+'@ -ErrorAction Stop | Out-Null
+        } catch {
+            Write-Log "  No se pudo cargar SHSetKnownFolderPath (se usará solo el registro): $($_.Exception.Message)" 'AVISO'
+        }
+    }
+
+    foreach ($d in $redirigidas) {
+        $origen = $d.Origen
+        $destino = $d.Destino
+
+        # Asegurar carpeta local de destino.
+        if (-not (Test-Path -LiteralPath $destino)) {
+            try {
+                New-Item -ItemType Directory -Path $destino -Force | Out-Null
+            } catch {
+                Write-Log "  No se pudo crear la carpeta local '$destino' para '$($d.Nombre)': $($_.Exception.Message)" 'AVISO'
+                continue
+            }
+        }
+
+        if (Test-Path -LiteralPath $origen) {
+            # Verificar archivos solo en la nube (Files On-Demand: RECALL_ON_DATA_ACCESS o OFFLINE).
+            $enNube = @(Get-ChildItem -LiteralPath $origen -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object {
+                ($_.Attributes.value__ -band 0x400000) -or ($_.Attributes.value__ -band 0x1000)
+            })
+            if ($enNube.Count -gt 0) {
+                Write-Log "  ATENCIÓN: '$($d.Nombre)' tiene $($enNube.Count) archivo(s) solo en la nube en '$origen'. Se conserva en OneDrive para evitar pérdida de datos; descárgalos localmente primero." 'AVISO'
+                continue
+            }
+
+            Write-Log "  Copiando '$($d.Nombre)' de '$origen' a '$destino'..."
+            $errorActionAnterior = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $robocopyExe = Join-Path -Path $env:WINDIR -ChildPath 'System32\robocopy.exe'
+                & $robocopyExe $origen $destino /E /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+                $rc = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $errorActionAnterior
+            }
+            if ($rc -ge 8) {
+                Write-Log "  robocopy falló (código $rc) al copiar '$($d.Nombre)' desde '$origen'. Se omite la desvinculación de esta carpeta para no perder datos." 'AVISO'
+                continue
+            }
+        }
+
+        # Restablecer rutas en el registro.
+        try {
+            New-ItemProperty -Path $rutaUSF -Name $d.ValorUSF -Value $d.DestinoExpand -PropertyType ExpandString -Force | Out-Null
+            if ($null -ne (Get-ValorRegistro -Ruta $rutaUSF -Nombre $d.GuidExtra)) {
+                New-ItemProperty -Path $rutaUSF -Name $d.GuidExtra -Value $d.DestinoExpand -PropertyType ExpandString -Force | Out-Null
+            }
+            if (Test-Path -LiteralPath $rutaSF) {
+                New-ItemProperty -Path $rutaSF -Name $d.ValorUSF -Value $destino -PropertyType String -Force | Out-Null
+            }
+            if ('PrepaKnownFolder' -as [type]) {
+                $guid = [Guid]::new($d.KnownGuid)
+                [void][PrepaKnownFolder]::SHSetKnownFolderPath([ref]$guid, 0, [IntPtr]::Zero, $destino)
+            }
+            Write-Log "  '$($d.Nombre)' desvinculada de OneDrive -> $destino" 'OK'
+        } catch {
+            Write-Log "  No se pudo actualizar la ruta de '$($d.Nombre)' en el registro: $($_.Exception.Message)" 'AVISO'
+        }
+    }
+}
+
 function Uninstall-OneDrive {
     <#
         Desinstala OneDrive por completo:
@@ -2167,6 +2328,9 @@ function Uninstall-OneDrive {
     if ($pf86) { $carpetasPrograma += Join-Path -Path $pf86 -ChildPath 'Microsoft OneDrive' }
 
     Write-Log 'Tarea: desinstalar OneDrive por completo y eliminar la carpeta de OneDrive del usuario.'
+
+    # Desvincular y devolver primero las carpetas conocidas que estén dentro de OneDrive.
+    Restore-CarpetasConocidasDesdeOneDrive
 
     # Protección: no borrar la carpeta de usuario si contiene carpetas conocidas redirigidas.
     $borrarCarpetaUsuario = $true
@@ -2315,10 +2479,14 @@ function Uninstall-OneDrive {
     # 6) Eliminar tareas programadas de OneDrive.
     foreach ($t in $tareasOneDrive) {
         try {
+            $existe = Get-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue
+            if (-not $existe) { continue }
             Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction Stop
             Write-Log "  Tarea programada eliminada: $($t.TaskName)" 'OK'
         } catch {
-            Write-Log "  No se pudo eliminar la tarea programada $($t.TaskName): $($_.Exception.Message)" 'AVISO'
+            if ($_.Exception.Message -notmatch 'No se encontr|not found|No MSFT_ScheduledTask') {
+                Write-Log "  No se pudo eliminar la tarea programada $($t.TaskName): $($_.Exception.Message)" 'AVISO'
+            }
         }
     }
 
