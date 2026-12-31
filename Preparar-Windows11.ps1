@@ -1988,17 +1988,24 @@ function Remove-AppsNoDeseadas {
         (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Windows\Start Menu\Programs'),
         (Join-Path -Path $env:ProgramData -ChildPath 'Microsoft\Windows\Start Menu\Programs'),
         (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
+        (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Internet Explorer\Quick Launch\User Pinned\ImplicitAppShortcuts'),
         (Join-Path -Path $env:USERPROFILE -ChildPath 'Desktop'),
         (Join-Path -Path $env:PUBLIC -ChildPath 'Desktop')
     )
+    $seBorroAccesoCopilot = $false
     foreach ($dirAcceso in $carpetasAccesosCopilot) {
         if (-not (Test-Path -LiteralPath $dirAcceso)) { continue }
         foreach ($lnk in @(Get-ChildItem -LiteralPath $dirAcceso -Recurse -Filter '*Copilot*.lnk' -File -Force -ErrorAction SilentlyContinue)) {
             try {
                 Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
+                $seBorroAccesoCopilot = $true
                 Write-Log "  Acceso directo residual de Copilot eliminado: $($lnk.FullName)" 'OK'
             } catch { }
         }
+    }
+    if ($seBorroAccesoCopilot) {
+        Stop-Process -Name 'StartMenuExperienceHost' -Force -ErrorAction SilentlyContinue
+        Write-Log '  Caché del Menú Inicio refrescada tras eliminar accesos directos de Copilot.' 'INFO'
     }
 
     # 5) Borrar datos residuales de las apps en todos los perfiles locales.
