@@ -1749,8 +1749,8 @@ function Remove-AppsNoDeseadas {
         - Bloquea reinstalaciones automáticas con directivas de Windows.
         No toca Microsoft Store, WebView2 Runtime, OneNote ni Microsoft 365.
     #>
-    $patron = '^(Microsoft\.Copilot|Microsoft\.OutlookForWindows|7EE7776C\.LinkedInforWindows|Microsoft\.MicrosoftSolitaireCollection|Microsoft\.BingWeather|Microsoft\.YourPhone|Clipchamp\.Clipchamp|Microsoft\.BingNews|MSTeams|MicrosoftTeams|Microsoft\.Todos|Microsoft\.PowerAutomateDesktop|MicrosoftWindows\.CrossDevice|Microsoft\.MicrosoftStickyNotes)(_|$)'
-    $nombresLegibles = 'Copilot, Outlook, LinkedIn, Solitario, El Tiempo, Enlace Móvil, Clipchamp, Noticias, Teams, To Do, Power Automate, Host de experiencia entre dispositivos y Sticky Notes'
+    $patron = '^(Microsoft\.Copilot|Microsoft\.MicrosoftOfficeHub|Microsoft\.OutlookForWindows|7EE7776C\.LinkedInforWindows|Microsoft\.MicrosoftSolitaireCollection|Microsoft\.BingWeather|Microsoft\.YourPhone|Clipchamp\.Clipchamp|Microsoft\.BingNews|MSTeams|MicrosoftTeams|Microsoft\.Todos|Microsoft\.PowerAutomateDesktop|MicrosoftWindows\.CrossDevice|Microsoft\.MicrosoftStickyNotes)(_|$)'
+    $nombresLegibles = 'Copilot (y Microsoft 365 Copilot / OfficeHub), Outlook, LinkedIn, Solitario, El Tiempo, Enlace Móvil, Clipchamp, Noticias, Teams, To Do, Power Automate, Host de experiencia entre dispositivos y Sticky Notes'
 
     Write-Log "Tarea: eliminar las aplicaciones no deseadas ($nombresLegibles) y bloquear su reinstalación."
 
