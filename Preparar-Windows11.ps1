@@ -4103,6 +4103,20 @@ function Set-RegionYFormatoFechaHora {
     }
 
     if (-not $script:EsDryRun) {
+        # Desactivar las tareas de mantenimiento de idioma que en Windows 11 restablecen
+        # los formatos regionales de es-NI (HH:mm / 24h) al estar el equipo inactivo.
+        foreach ($nombreTarea in @('Installation', 'ReconcileLanguageResources')) {
+            try {
+                $tarea = Get-ScheduledTask -TaskPath '\Microsoft\Windows\LanguageComponentsInstaller\' -TaskName $nombreTarea -ErrorAction SilentlyContinue
+                if ($tarea -and $tarea.State -ne 'Disabled') {
+                    Disable-ScheduledTask -TaskPath '\Microsoft\Windows\LanguageComponentsInstaller\' -TaskName $nombreTarea -ErrorAction Stop | Out-Null
+                    Write-Log "  Tarea programada desactivada: LanguageComponentsInstaller\$nombreTarea" 'OK'
+                }
+            } catch {
+                Write-Log "  No se pudo desactivar LanguageComponentsInstaller\$nombreTarea`: $($_.Exception.Message)" 'AVISO'
+            }
+        }
+
         # Copiar los ajustes regionales a la pantalla de bienvenida y nuevas cuentas (evita que Windows los revierta).
         if (Get-Command 'Copy-UserInternationalSettingsToSystem' -ErrorAction SilentlyContinue) {
             try {
